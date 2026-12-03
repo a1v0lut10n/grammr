@@ -1,0 +1,56 @@
+# grammr — a performance-focused LR/GLR parser generator
+
+grammr generates LR and GLR parsers in Rust from an EBNF-style grammar. It
+is based on [Rustemo](https://github.com/igordejanovic/rustemo) and keeps
+its grammar notation as a starting point; what changes is the generated
+code and the runtime underneath it, which are designed for parsing speed.
+
+**Status: project start.** Nothing is implemented. The repository currently
+holds the analyses the design will be built on.
+
+## Direction
+
+- **Fast generated parsers.** The generator is allowed to be slow; the
+  parsers it emits are not. See
+  [where Rustemo-generated parsers spend their time](docs/analysis/2026-12-03-rustemo-performance-baseline.md)
+  and the
+  [research landscape](docs/analysis/2026-12-03-parser-performance-research-landscape.md)
+  for LR/GLR optimisation and parallel parsing.
+- **Constraints in the grammar.** An exploration of using
+  [claimr](https://github.com/a1v0lut10n/claimr), a constraint logic
+  programming language, to state disambiguation and performance properties
+  of a grammar and have the generator prove them:
+  [idea note](docs/incubation/2026-12-03-claimr-constraints-in-grammar-notation.md).
+
+## Project layout
+
+```
+grammr/            runtime crate for generated parsers (stub)
+grammr-compiler/   the generator (stub)
+docs/              analyses, design records, journal (see docs/README.md)
+```
+
+## Development
+
+```bash
+cargo build
+cargo test
+cargo clippy --all-targets -- -D warnings
+```
+
+## Acknowledgments
+
+grammr is based on [Rustemo](https://github.com/igordejanovic/rustemo),
+Copyright 2022 Igor Dejanović, licensed `Apache-2.0 OR MIT` and used here
+under the Apache License 2.0.
+
+## License
+
+This project is licensed under the [Apache License 2.0](LICENSE).
+
+Copyright 2026 Hans Van Wesenbeeck (hvw@aivolution.ch)
+
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in this work by you, as defined in the Apache-2.0
+license (Section 5), shall be licensed as above, without any additional
+terms or conditions.

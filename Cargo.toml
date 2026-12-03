@@ -1,0 +1,14 @@
+[workspace]
+resolver = "3"
+members = ["grammr", "grammr-compiler"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+authors = ["Hans Van Wesenbeeck <hvw@aivolution.ch>"]
+repository = "https://github.com/a1v0lut10n/grammr"
+license = "Apache-2.0"
+readme = "README.md"
+keywords = ["parser", "generator", "lr", "glr", "grammar"]
+categories = ["parsing", "parser-implementations"]
