@@ -14,8 +14,8 @@ an LR table has conflicts on, ambiguous or not, it generates a GLR
 parser (RNGLR), which runs as an LR parser wherever the grammar leaves
 it one way to go, building as it parses there, and returns the one
 tree of the input or the forest of its trees. Text that several
-terminals match alike is read as each of them. The grammar reader runs on a rustemo-generated parser as
-a bootstrap, to be replaced by one grammr generates itself. The
+terminals match alike is read as each of them. grammr reads grammars with a parser it generated itself, from
+the grammar of its language written in that language. The
 repository also holds the analyses and the
 [design](docs/design/2026-12-04-lexer-and-runtime-contract.md) the work
 follows, and the benchmark harness that judges it; the baseline to beat

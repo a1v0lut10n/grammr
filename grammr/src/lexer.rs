@@ -64,6 +64,67 @@ pub struct Mode<'a, E = u16> {
     pub start: usize,
     /// Kinds from this one up are layout: recognised and skipped.
     pub first_layout_kind: u16,
+    /// Layout that nests, if the grammar has it.
+    pub nested: Option<Nested<'a, E>>,
+}
+
+/// Layout that nests (`/* a /* b */ c */`), which no automaton skips:
+/// the layout kind that opens it, and the automaton of what is inside,
+/// where kind 0 opens another, kind 1 closes one, and every other kind
+/// is skipped. The lexer counts.
+#[derive(Debug, Clone, Copy)]
+pub struct Nested<'a, E = u16> {
+    pub kind: u16,
+    pub classes: &'a [u8; 256],
+    pub rows: &'a [E],
+    pub start: usize,
+}
+
+/// What matches at `start` in an automaton, and where it ends:
+/// `(kind, end)`.
+#[inline]
+fn scan<E: Entry>(
+    classes: &[u8; 256],
+    rows: &[E],
+    first: usize,
+    input: &[u8],
+    start: usize,
+) -> Option<(u16, usize)> {
+    let mut state = first;
+    let (mut accepted, mut end) = (0u16, start);
+    for (at, &byte) in (start..).zip(&input[start..]) {
+        state = rows[state + 2 + classes[byte as usize] as usize].get();
+        let accept = rows[state].get() as u16;
+        if accept != 0 {
+            (accepted, end) = (accept, at);
+        }
+        if state == DEAD {
+            return accepted.checked_sub(1).map(|kind| (kind, end));
+        }
+    }
+    let accept = rows[state + 1].get() as u16;
+    if accept != 0 {
+        (accepted, end) = (accept, input.len());
+    }
+    accepted.checked_sub(1).map(|kind| (kind, end))
+}
+
+impl<E: Entry> Nested<'_, E> {
+    /// From just after what opened it: where the layout ends, or where
+    /// nothing that may be inside it matches (the end of the input, if
+    /// it is not closed).
+    fn skip(&self, input: &[u8], start: usize) -> Result<usize, usize> {
+        let (mut pos, mut depth) = (start, 1usize);
+        loop {
+            match scan(self.classes, self.rows, self.start, input, pos) {
+                Some((0, end)) => (pos, depth) = (end, depth + 1),
+                Some((1, end)) if depth == 1 => return Ok(end),
+                Some((1, end)) => (pos, depth) = (end, depth - 1),
+                Some((_, end)) => pos = end,
+                None => return Err(pos),
+            }
+        }
+    }
 }
 
 /// What [`Mode::next`] found.
@@ -83,24 +144,7 @@ impl<E: Entry> Mode<'_, E> {
     /// ends: `(kind, end)`.
     #[inline]
     pub fn scan(&self, input: &[u8], start: usize) -> Option<(u16, usize)> {
-        let rows = self.rows;
-        let mut state = self.start;
-        let (mut accepted, mut end) = (0u16, start);
-        for (at, &byte) in (start..).zip(&input[start..]) {
-            state = rows[state + 2 + self.classes[byte as usize] as usize].get();
-            let accept = rows[state].get() as u16;
-            if accept != 0 {
-                (accepted, end) = (accept, at);
-            }
-            if state == DEAD {
-                return accepted.checked_sub(1).map(|kind| (kind, end));
-            }
-        }
-        let accept = rows[state + 1].get() as u16;
-        if accept != 0 {
-            (accepted, end) = (accept, input.len());
-        }
-        accepted.checked_sub(1).map(|kind| (kind, end))
+        scan(self.classes, self.rows, self.start, input, start)
     }
 
     /// The next token at or after `pos`, skipping layout.
@@ -114,7 +158,17 @@ impl<E: Entry> Mode<'_, E> {
                 return Lexed::End;
             }
             match self.scan(input, pos) {
-                Some((kind, end)) if kind >= self.first_layout_kind => pos = end,
+                Some((kind, end)) if kind >= self.first_layout_kind => {
+                    pos = end;
+                    if let Some(nested) = &self.nested {
+                        if kind == nested.kind {
+                            match nested.skip(input, pos) {
+                                Ok(end) => pos = end,
+                                Err(at) => return Lexed::Error { at: at as u32 },
+                            }
+                        }
+                    }
+                }
                 Some((kind, end)) => {
                     return Lexed::Token(Token {
                         kind,
