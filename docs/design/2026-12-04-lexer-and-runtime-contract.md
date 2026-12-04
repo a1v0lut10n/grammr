@@ -51,11 +51,23 @@ tables: a 256-entry byte-class map, a transition table indexed by state
 and class, and an accept table giving the terminal for each accepting
 state.
 
-Which terminal wins when several match is decided when the automaton is
-built, by rustemo's existing rules (priority, then longest match, then
-most specific, then grammar order), so the generated parser does no
-disambiguation at parse time. A tie the rules cannot break is a
+The automaton for a mode is the product of one leftmost-first automaton
+per terminal, so each pattern keeps the meaning the regex crate gives it
+(lazy quantifiers and alternation order included). The spike of
+2026-12-04 found this agrees with rustemo's lexer everywhere it was
+compared (`docs/analysis/2026-12-04-lexer-mode-automaton-spike.md`).
+
+Which terminal wins when several match follows rustemo's rule as it
+actually is: the highest priority; within it a string terminal over any
+regex, however long the regex match, and the longer string over the
+shorter; among regexes the longest match; then grammar order. The rule
+is compiled into the accept table, apart from one comparison the lexer
+loop makes at accepting states. A tie the rule cannot break is a
 generation-time error for LR and a multi-token accept state for GLR.
+
+Whether to keep "a string terminal beats a longer regex match" is open
+(question 5): it is what makes `trueish` lex as `true` then `ish` where
+both a keyword and an identifier are expected.
 
 The runtime's lexer is one loop over bytes. It has no regex engine and no
 dependency on one; the regex crates are dependencies of the generator
@@ -154,7 +166,8 @@ Input is one contiguous `&str`. No streaming, no incremental reparsing.
 Errors report the byte offset and the terminals the state accepts,
 computed when the error occurs; the input is never copied into an error.
 Terminal patterns must be regular: no backreferences or lookaround, so
-rustemo's `fancy_regex` option is not carried over.
+rustemo's `fancy_regex` option is not carried over. `\b` is read as the
+ASCII word boundary.
 
 ## Acceptance
 
@@ -210,21 +223,19 @@ reason to drop a safety property silently.
 - Grammars whose terminals or layout are not regular are rejected with a
   diagnostic where rustemo accepted them. Known cases to check: nested
   comments in a `Layout` rule (rustemo's own grammar has one), and
-  patterns with lazy quantifiers such as colap's block string
-  `"""(?s:.*?)"""`, whose leftmost-first meaning differs from longest
-  match.
+  the lookaround patterns of rustemo's C example grammar. Lazy
+  quantifiers such as colap's block string `"""(?s:.*?)"""` are not a
+  problem (open question 1).
 - The generator gains a new class of diagnostics, lexical context
   instabilities, that no rustemo user has seen before.
 - Inputs over 4 GiB are not supported.
 
 ## Open questions
 
-1. **Lazy quantifiers and alternation order.** rustemo's terminals have
-   the regex crate's leftmost-first meaning within a pattern and longest
-   match across patterns. One automaton per mode has to reproduce both.
-   Needs a spike on the automaton construction before this record is
-   accepted; the fallback is to reject or rewrite the patterns where the
-   two meanings differ.
+1. **Lazy quantifiers and alternation order.** Answered by the spike of
+   2026-12-04: the product of per-terminal leftmost-first automata
+   reproduces rustemo's selection, lazy patterns included, with no
+   blow-up in states on four grammars. See decision 1.
 2. **How often decision 3's check fails** on real grammars (claimr,
    colap, rustemo's C grammar). If it fails often, the per-transition
    re-lex is still correct but the design loses some of its benefit.
@@ -234,11 +245,21 @@ reason to drop a safety property silently.
 4. **AST allocation.** `Box` per node as rustemo does, or an arena. Not
    part of the per-token contract, and likely the next cost once the
    contract is in place.
+5. **Keywords against identifiers.** Keep rustemo's rule that a string
+   terminal beats a longer regex match, or let the longest match win
+   and give keywords their boundary some other way. Keeping it means
+   ported grammars lex as before; changing it removes a known wart.
+6. **Trailing context.** rustemo's C example grammar uses lookahead and
+   lookbehind to end numeric literals at a word boundary. Those are
+   excluded by decision 8. A one-character trailing context would cover
+   the case and fits an automaton lexer; whether to offer it is open.
 
 ## Links
 
 - `docs/reference/benchmarks.md`: the baseline and the cola cost factors
 - `docs/analysis/2026-12-03-rustemo-performance-baseline.md`
 - `docs/analysis/2026-12-03-parser-performance-research-landscape.md`
+- `docs/analysis/2026-12-04-lexer-mode-automaton-spike.md`: the spike
+  behind decision 1
 - `docs/incubation/2026-12-03-claimr-constraints-in-grammar-notation.md`:
   the `regular(Layout)` contract proposed there is decision 2's check
