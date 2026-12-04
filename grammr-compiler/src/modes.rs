@@ -228,18 +228,22 @@ impl Lexer {
         let mut reductions = 0;
         for (state, entry) in table.states.iter().enumerate() {
             for (terminal, actions) in entry.actions.iter().enumerate() {
-                let reduced: Vec<usize> = actions
+                // A reduction, and how many states it goes back.
+                let reduced: Vec<(usize, usize)> = actions
                     .iter()
-                    .filter_map(|a| match a {
-                        Action::Reduce(production) => Some(*production),
+                    .filter_map(|a| match *a {
+                        Action::Reduce(production) => {
+                            Some((production, grammar.productions[production].rhs.len()))
+                        }
+                        Action::ReduceNulled { production, length } => Some((production, length)),
                         _ => None,
                     })
                     .collect();
                 reductions += usize::from(!reduced.is_empty());
-                for production in reduced {
+                for (production, length) in reduced {
                     let production = &grammar.productions[production];
                     let mut origins = BTreeSet::from([state]);
-                    for _ in 0..production.rhs.len() {
+                    for _ in 0..length {
                         origins = origins
                             .iter()
                             .flat_map(|&s| predecessors[s].iter().copied())

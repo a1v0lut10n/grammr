@@ -265,6 +265,15 @@ fn a_cycle_ends() {
     let mut forest = grammr::glr::parse(&tables, "x").unwrap();
     assert_eq!(forest.solutions(), usize::MAX);
     assert!(forest.ambiguities() > 0);
+    // The cycle goes through what one head reduced before there were
+    // two. (G1 of Nozohoor-Farshi, "GLR parsing for ε-grammars", as in
+    // rustemo's tests.)
+    let (_, parser) = glr("S: A;\nA: S | 'x';\nterminals X: 'x';");
+    let modes = parser.modes();
+    let tables = parser.glr_tables(&modes).unwrap();
+    let mut forest = grammr::glr::parse(&tables, "x").unwrap();
+    assert_eq!(forest.solutions(), usize::MAX);
+    assert_eq!(forest.ambiguities(), 1);
 }
 
 #[test]
@@ -358,4 +367,52 @@ fn on_an_lr_grammar_the_tree_is_the_lr_drivers() {
         );
         assert_eq!(found, expected, "{input}");
     }
+}
+
+/// The driver is an LR driver while it has one head, and goes to and
+/// from its graph where the grammar makes it: every statement here
+/// starts and ends with one head, and an expression inside it has
+/// several.
+#[test]
+fn one_head_in_between_ambiguities() {
+    let text = "S: Stmt+;\nStmt: 'b' E ';' | 'c' ';' | 'b' ';';\nE: E '+' E | 'n' | EMPTY;\n\
+                terminals B: 'b'; C: 'c'; N: 'n'; Plus: '+'; Semi: ';';";
+    let (grammar, parser) = glr(text);
+    let inputs = [
+        "c;",
+        "b;",
+        "bn;",
+        "c;bn+n+n;c;",
+        "bn+n;bn+n+n;",
+        "c;c;c;bn+n+n+n;c;c;b;bn;b+;",
+        "b+n+;c;b++;",
+        "c;bn+n",
+        "c;bn+n;;",
+        "c;bnn;c;",
+        "",
+    ];
+    let mut sentences = 0;
+    for input in inputs {
+        let expected = Count::of(&grammar, input).expect("terminals for every character");
+        match trees(&grammar, &parser, input) {
+            Ok(found) => {
+                assert_eq!(found.len(), expected, "`{input}`: {found:#?}");
+                let distinct: BTreeSet<&String> = found.iter().collect();
+                assert_eq!(distinct.len(), found.len(), "`{input}`: {found:#?}");
+                sentences += 1;
+            }
+            Err(_) => assert_eq!(expected, 0, "`{input}` has {expected} trees"),
+        }
+    }
+    assert_eq!(sentences, 7);
+    // Long enough for many changes of driver, with a count to check:
+    // 2 trees for each `bn+n+n;`.
+    let input = "c;bn+n+n;".repeat(12);
+    let modes = parser.modes();
+    let tables = parser.glr_tables(&modes).expect("a GLR parser");
+    let mut forest = grammr::glr::parse(&tables, &input).unwrap();
+    assert_eq!(forest.solutions(), 1 << 12);
+    assert_eq!(forest.ambiguities(), 12);
+    let error = grammr::glr::parse(&tables, "c;bn+n+n;c;bn+n+nc;").unwrap_err();
+    assert_eq!(error.at, 17);
 }

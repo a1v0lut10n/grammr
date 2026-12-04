@@ -271,9 +271,7 @@ impl Parser {
                 conflicts,
             }
         });
-        // A GLR head lexes its own lookahead: nothing is kept across
-        // a reduction, so there is nothing to lex again.
-        let any_relex = glr.is_none() && lexer.relexed_entries() > 0;
+        let any_relex = lexer.relexed_entries() > 0;
         Ok(Parser {
             terminals: table.end,
             nonterminals: grammar.nonterminals.len(),

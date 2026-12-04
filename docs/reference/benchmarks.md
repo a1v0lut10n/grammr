@@ -104,6 +104,50 @@ per-token cost (the 17 times) is the larger prize behind it. It also says
 position tracking should be cheap enough to leave on: colap's users want
 spans and pay a tenth of their parse time for them today.
 
+## The GLR driver with one head (2026-12-04)
+
+`grammr-bench --grammr`, harness at GRM-0014, same machine and
+settings, 10,000 claims, best of 25, two runs within 2%. As in the
+section below, which this one supersedes: grammars without conflicts,
+generated as GLR parsers. The GLR driver now runs as an LR driver while
+it has one head and one action.
+
+| Ledger | Driver | Builds | Best ms | Before (GRM-0013) | MB/s | ns/token |
+|---|---|---|---|---|---|---|
+| cola | LR | syntax tree | 23.5 | | 219 | 32.7 |
+| cola | LR | AST | 26.0 | | 198 | 36.1 |
+| cola | GLR | forest | 31.1 | 66.4 | 165 | 43.2 |
+| cola | GLR | AST, by way of the forest | 56.0 | 96.0 | 92 | 77.7 |
+| JSON | LR | syntax tree | 17.2 | | 205 | 22.6 |
+| JSON | LR | AST | 19.3 | | 182 | 25.5 |
+| JSON | GLR | forest | 22.1 | 54.0 | 159 | 29.1 |
+| JSON | GLR | AST, by way of the forest | 39.6 | 75.0 | 89 | 52.1 |
+
+What it says:
+
+- **A forest costs 1.3 times a syntax tree from the LR driver** (it
+  was 3.0 to 3.3 times). What is left is the forest itself: a family
+  per reduction beside the node, and children copied to it.
+- **An AST costs 2.1 times the LR driver's** (it was 3.8 to 3.9
+  times): the parse is now cheap and the second pass over the forest
+  is not, about 25 ms of the 56 for cola. Not walking a forest that
+  has one tree by index took 1% off, no more. Building the AST while
+  parsing, where there is one head, is what would remove it.
+
+One measurement outside the harness (a scratch test, not kept), for
+what the bench cannot show, an input that needs the graph in places:
+the grammar `S: Stmt+; Stmt: 'b' E ';' | 'c' N ';'; E: E '+' E | N;`,
+600,000 tokens, best of 15.
+
+| Input | Best ms |
+|---|---|
+| `c 12;` only: one head throughout | 15.7 |
+| one statement in 98 is `b 1+2+3+4;` (5 trees) | 16.9 |
+| every other statement is | 41.9 |
+
+- The driver goes back to one head after each ambiguous statement: 1%
+  of the statements (3% of the tokens) ambiguous costs 8%.
+
 ## The GLR driver on grammars that do not need it (2026-12-04)
 
 `grammr-bench --grammr`, harness at GRM-0013, same machine and
