@@ -9,11 +9,15 @@
 //!
 //! - [`ledger`] generates the data and writes it in each format;
 //! - [`parsers`] holds one timed, verified reader per parser;
-//! - [`runner`] runs them and reports.
+//! - [`runner`] runs them and reports;
+//! - [`factors`] is a separate experiment: what makes cola on rustemo
+//!   slower than JSON on rustemo.
 
 #![forbid(unsafe_code)]
 
+pub mod factors;
 pub mod ledger;
 pub mod parsers;
 pub mod runner;
+pub mod rustemo_cola;
 pub mod rustemo_json;

@@ -1,15 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! `cargo run --release -p grammr-bench -- [--claims 1000,10000] [--rounds 15] [--json FILE]`
+//! `cargo run --release -p grammr-bench -- [--claims 1000,10000] [--rounds 15] [--json FILE] [--cola-factors]`
 
+use grammr_bench::factors;
 use grammr_bench::runner::{self, Options};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: grammr-bench [--claims N[,N...]] [--rounds N] [--json FILE]";
+const USAGE: &str =
+    "usage: grammr-bench [--claims N[,N...]] [--rounds N] [--json FILE] [--cola-factors]";
 
-fn options() -> Result<(Options, Option<String>), String> {
+struct Args {
+    options: Options,
+    json: Option<String>,
+    /// Run the cola cost-factor experiment in place of the main table.
+    cola_factors: bool,
+}
+
+fn args() -> Result<Args, String> {
     let mut options = Options::default();
     let mut json = None;
+    let mut cola_factors = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg} needs a value\n{USAGE}"));
@@ -24,6 +34,7 @@ fn options() -> Result<(Options, Option<String>), String> {
                 options.rounds = value()?.parse().map_err(|_| "not a number of rounds")?;
             }
             "--json" => json = Some(value()?),
+            "--cola-factors" => cola_factors = true,
             "-h" | "--help" => return Err(USAGE.into()),
             _ => return Err(format!("unknown argument: {arg}\n{USAGE}")),
         }
@@ -31,12 +42,23 @@ fn options() -> Result<(Options, Option<String>), String> {
     if options.sizes.is_empty() || options.sizes.contains(&0) || options.rounds == 0 {
         return Err(format!("sizes and rounds must be positive\n{USAGE}"));
     }
-    Ok((options, json))
+    if cola_factors && json.is_some() {
+        return Err(format!("--json goes with the main table only\n{USAGE}"));
+    }
+    Ok(Args {
+        options,
+        json,
+        cola_factors,
+    })
 }
 
 fn main() -> ExitCode {
-    let (options, json) = match options() {
-        Ok(parsed) => parsed,
+    let Args {
+        options,
+        json,
+        cola_factors,
+    } = match args() {
+        Ok(args) => args,
         Err(message) => {
             eprintln!("{message}");
             return ExitCode::FAILURE;
@@ -44,6 +66,18 @@ fn main() -> ExitCode {
     };
     if cfg!(debug_assertions) {
         eprintln!("warning: debug build; timings are not meaningful. Use --release.");
+    }
+    if cola_factors {
+        return match factors::run(&options) {
+            Ok(rows) => {
+                print!("{}", factors::table(&rows));
+                ExitCode::SUCCESS
+            }
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::FAILURE
+            }
+        };
     }
     let measurements = match runner::run(&options) {
         Ok(measurements) => measurements,

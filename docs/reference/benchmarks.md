@@ -35,12 +35,7 @@ What it says:
   remove.
 - **The rest of cola's gap.** cola on rustemo takes a further 2.9 times as
   long as JSON on rustemo for the same claims (431.1 against 149.4 ms).
-  The cola text is 1.46 times the size, which leaves about 2 times per
-  byte. The two parsers differ in three ways that were not separated
-  here: cola's grammar has a `Layout` rule (rustemo then runs a nested
-  parser between tokens) where the JSON grammar uses rustemo's built-in
-  whitespace skipping; colap builds with location information on every
-  AST node; and the cola text is mostly indentation.
+  The next section takes that factor apart.
 - **Where a colap user's time goes.** 91% of it is the generated lexer and
   parser (431.1 of 474.1 ms).
 - **Against the other formats.** cola on rustemo takes about 5.9 times as
@@ -50,6 +45,64 @@ What it says:
   is parity with serde_json. For a grammr-generated cola parser: under
   74 ms for YAML parity, under 34 ms for TOML parity, under 9 ms for JSON
   parity.
+
+## What cola costs on top of JSON, on rustemo (2026-12-04)
+
+`grammr-bench --cola-factors`, harness at GRM-0003, same machine and
+settings as above, 10,000 claims. A second run agreed within 4%.
+
+colap's parser differs from the JSON baseline in three ways that can be
+switched separately: its grammar has a `Layout` rule, for which rustemo
+runs a nested parser, where the JSON grammar relies on rustemo's built-in
+whitespace skipping; colap asks for a source span on every AST node; and
+the cola ledger is indented where the JSON one is compact. The experiment
+generates colap's grammar with and without the `Layout` rule, each with
+and without spans, and reads an indented and a one-line cola text.
+
+| Text | Layout | Spans | Bytes | Best ms | MB/s |
+|---|---|---|---|---|---|
+| indented | `Layout` rule | yes | 5,140,527 | 429.1 | 12.0 |
+| indented | `Layout` rule | no | 5,140,527 | 385.3 | 13.3 |
+| indented | built-in | yes | 5,140,527 | 250.0 | 20.6 |
+| indented | built-in | no | 5,140,527 | 211.6 | 24.3 |
+| compact | `Layout` rule | yes | 3,090,526 | 252.0 | 12.3 |
+| compact | `Layout` rule | no | 3,090,526 | 218.5 | 14.1 |
+| compact | built-in | yes | 3,090,526 | 249.8 | 12.4 |
+| compact | built-in | no | 3,090,526 | 210.7 | 14.7 |
+
+The first row is colap's configuration, generated here, and it reproduces
+colap's own time (429.1 against 430.8 ms in the same session).
+
+What it says:
+
+- **The `Layout` rule is the largest single cost: 179 ms, 42% of colap's
+  parse time** (429.1 to 250.0 ms with spans; 173.7 ms without). It is
+  paid per run of whitespace, not per byte or per token: on the compact
+  text, which has one space per claim, the rule costs 2 to 8 ms.
+- **Whitespace itself is free.** With built-in skipping, two more
+  megabytes of indentation change nothing (211.6 against 210.7 ms). The
+  bytes do not matter; how layout is recognised does.
+- **Spans cost 34 to 44 ms**, about 9% of colap's parse time, in every
+  combination.
+- **A remainder of about 62 ms is neither.** With all three switches at
+  the JSON baseline's settings, cola still takes 210.7 ms against JSON's
+  149.3 ms, a factor of 1.4. The token counts are close (about 72 per
+  claim for cola and 76 for JSON, counted from the ledger's shape), so it
+  is a cost per token. Not investigated. Candidates from the grammars:
+  cola tries more regex terminals in value position (seven against two),
+  and its productions chain more reductions per field, each of which
+  makes rustemo recognise the next token again.
+
+So of colap's 429 ms: about 180 ms is the nested layout parser, about
+40 ms is spans, about 60 ms is cola's grammar against JSON's, and about
+150 ms is what rustemo costs on the simplest grammar, which is itself
+17 times serde_json.
+
+For grammr this orders the runtime work: layout recognised by the lexer
+removes the largest cola-specific cost outright, and the general
+per-token cost (the 17 times) is the larger prize behind it. It also says
+position tracking should be cheap enough to leave on: colap's users want
+spans and pay a tenth of their parse time for them today.
 
 Earlier run, harness at GRM-0001, same machine and day: cola AST 456.6 ms,
 YAML 77.1, TOML 35.2, JSON 8.8. Every row was 3 to 6% slower in that

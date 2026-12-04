@@ -68,7 +68,12 @@ fn check(summary: Summary, expected: Expected) -> Result<(), String> {
     }
 }
 
-fn measure(case: &Case, text: &str, claims: usize, rounds: usize) -> Result<Measurement, String> {
+pub(crate) fn measure(
+    case: &Case,
+    text: &str,
+    claims: usize,
+    rounds: usize,
+) -> Result<Measurement, String> {
     let expected = ledger::expected(claims);
     let fail = |message: String| {
         format!(
