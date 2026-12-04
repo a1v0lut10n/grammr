@@ -1,7 +1,7 @@
 ---
 date: 2026-12-04
 type: design
-status: proposed
+status: accepted
 components: []
 aspects: []
 tags: [lexer, runtime, performance, GRM-0004]
