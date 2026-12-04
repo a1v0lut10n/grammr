@@ -18,8 +18,9 @@ Cargo workspace:
 - `grammr/` — the runtime crate generated parsers link against (stub);
 - `grammr-compiler/` — the generator (stub);
 - `bench/` — the benchmark harness (`grammr-bench`): one generated ledger
-  in cola, JSON, YAML and TOML, read by colap (rustemo-generated, the
-  baseline) and the standard parsers of the other formats. Recorded runs
+  in cola, JSON, YAML and TOML, read by rustemo-generated parsers (colap
+  for cola, rustemo's own JSON example grammar for JSON: the baseline) and
+  by the standard parsers of each format. Recorded runs
   live in `docs/reference/benchmarks.md`.
 
 The project is at the analysis stage. Start from

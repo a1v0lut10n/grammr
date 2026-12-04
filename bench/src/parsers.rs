@@ -10,7 +10,7 @@
 
 use crate::ledger::Format;
 use colap::cola_actions::{Entity, FieldValue, Item, Scalar};
-use colap::rustemo::Parser as _;
+use rustemo::Parser as _;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
@@ -57,6 +57,12 @@ pub fn cases() -> Vec<Case> {
             parser: "serde_json",
             result: "Value tree",
             read: json_value,
+        },
+        Case {
+            format: Format::Json,
+            parser: "rustemo 0.9.1 (JSON example)",
+            result: "AST",
+            read: rustemo_json_ast,
         },
         Case {
             format: Format::Yaml,
@@ -163,6 +169,57 @@ fn json_value(text: &str) -> Result<Reading, String> {
         summary.fields += claim.values().filter(|v| !v.is_object()).count();
         let weight = claim.get("weight").and_then(|w| w.as_u64());
         summary.weight_sum = Some(summary.weight_sum.unwrap_or(0) + weight.ok_or("no weight")?);
+    }
+    Ok(Reading { elapsed, summary })
+}
+
+/// The same JSON text through a rustemo-generated parser: rustemo's own
+/// JSON example grammar, default settings, default actions.
+fn rustemo_json_ast(text: &str) -> Result<Reading, String> {
+    use crate::rustemo_json::json::JsonParser;
+    use crate::rustemo_json::json_actions::{Member, Value};
+
+    /// The members of an object, or an error if the value is something else.
+    fn members(value: &Value) -> Result<&[Member], String> {
+        match value {
+            Value::Object(object) => Ok(object.as_deref().unwrap_or_default()),
+            _ => Err("expected an object".into()),
+        }
+    }
+
+    let parser = JsonParser::new();
+    let start = Instant::now();
+    let ast = black_box(parser.parse(black_box(text)));
+    let elapsed = start.elapsed();
+    let ast = ast.map_err(|e| e.to_string())?;
+
+    // Keys are the token text as written, quotes included.
+    let [ledger] = members(&ast)? else {
+        return Err("expected one top-level member".into());
+    };
+    if ledger.json_string != "\"claims\"" {
+        return Err("no `claims` object".into());
+    }
+    let claims = members(&ledger.value)?;
+    let mut summary = Summary {
+        claims: claims.len(),
+        fields: 0,
+        weight_sum: Some(0),
+    };
+    for claim in claims {
+        for field in members(&claim.value)? {
+            if matches!(field.value, Value::Object(_)) {
+                continue;
+            }
+            summary.fields += 1;
+            if field.json_string == "\"weight\"" {
+                let Value::JsonNumber(n) = &field.value else {
+                    return Err("weight is not a number".into());
+                };
+                let n: u64 = n.parse().map_err(|_| "weight is not an integer")?;
+                summary.weight_sum = summary.weight_sum.map(|s| s + n);
+            }
+        }
     }
     Ok(Reading { elapsed, summary })
 }

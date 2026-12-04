@@ -114,11 +114,11 @@ pub fn run(options: &Options) -> Result<Vec<Measurement>, String> {
     Ok(out)
 }
 
-/// The reference a size's ratios are taken against: the JSON reading.
+/// The reference a size's ratios are taken against: JSON read by serde_json.
 fn reference(measurements: &[Measurement], claims: usize) -> Option<&Measurement> {
     measurements
         .iter()
-        .find(|m| m.claims == claims && m.format == Format::Json)
+        .find(|m| m.claims == claims && m.format == Format::Json && m.parser == "serde_json")
 }
 
 pub fn table(measurements: &[Measurement]) -> String {

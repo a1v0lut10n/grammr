@@ -15,8 +15,9 @@ fn every_parser_reads_the_whole_ledger() {
         rounds: 1,
     };
     let measurements = runner::run(&options).expect("all cases read the ledger");
-    // Two cola cases and one each for the other formats, at two sizes.
-    assert_eq!(measurements.len(), 10);
+    // Two cola cases, two JSON cases, one each for YAML and TOML, at two
+    // sizes.
+    assert_eq!(measurements.len(), 12);
 }
 
 /// JSON, YAML and TOML hold the same values, claim by claim, and those
