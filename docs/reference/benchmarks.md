@@ -104,7 +104,28 @@ per-token cost (the 17 times) is the larger prize behind it. It also says
 position tracking should be cheap enough to leave on: colap's users want
 spans and pay a tenth of their parse time for them today.
 
-## grammr's generated parsers (2026-12-04)
+## grammr's generated parsers, tables as row offsets (2026-12-04)
+
+`grammr-bench --grammr` and `--lexers`, harness at GRM-0011, same
+machine and settings, 10,000 claims, best of 25, two runs within 2%.
+The change from the section below: parser and lexer tables are laid out
+so that a state is the offset of its row
+(`docs/analysis/2026-12-04-where-a-parse-spends-its-time.md`).
+
+| Ledger | Builds | Before | Now | MB/s now |
+|---|---|---|---|---|
+| cola | nothing | 26.0 ms | 20.3 ms | 253 |
+| cola | syntax tree | 28.2 ms | 22.9 ms | 224 |
+| JSON | nothing | 19.0 ms | 14.9 ms | 237 |
+| JSON | syntax tree | 20.5 ms | 16.8 ms | 210 |
+| cola | lexer only, one mode | 16.0 ms | 13.5 ms | 380 |
+| JSON | lexer only, one mode | 11.0 ms | 9.3 ms | 378 |
+
+The caveat of the section below stands: the tree is not the typed AST
+the baselines build. Against the design's targets the tree now leaves
+51 ms for cola and 9 ms for JSON.
+
+## grammr's generated parsers (2026-12-04) (superseded figures)
 
 `grammr-bench --grammr`, harness at GRM-0010, same machine and settings,
 10,000 claims, best of 15; a second run agreed within 3%. The parsers

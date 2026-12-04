@@ -16,7 +16,9 @@ use crate::lexer::{constant_name, emit_table};
 use crate::modes::{Lexer, ModesError};
 use crate::table::{Action, Options, Table, TableError};
 use grammr::lexer::Mode;
-use grammr::parser::{ACCEPT, ERROR, FIRST_SHIFT, Tables};
+use grammr::parser::{
+    ACCEPT, ERROR, MAX_PRODUCTION_LENGTH, MAX_PRODUCTIONS, REDUCE, SHIFT, Tables,
+};
 use std::fmt::{self, Write as _};
 
 /// A parser, generated: the lexer modes and the packed parser tables.
@@ -25,11 +27,11 @@ pub struct Parser {
     pub lexer: Lexer,
     pub terminals: usize,
     pub nonterminals: usize,
-    pub actions: Vec<u16>,
-    pub gotos: Vec<u16>,
+    /// One row per state: its lexer mode, its actions, its gotos, as
+    /// the runtime's `Tables` lays them out.
+    pub rows: Vec<u32>,
     pub production_lhs: Vec<u16>,
     pub production_len: Vec<u16>,
-    pub mode_of_state: Vec<u16>,
     /// Empty unless some reduction needs its lookahead lexed again.
     pub relex: Vec<bool>,
     pub terminal_names: Vec<String>,
@@ -84,30 +86,37 @@ impl Parser {
             ));
         }
         let lexer = Lexer::build(grammar, &table).map_err(GenerateError::Modes)?;
-        // An action is `2 + 2 * state` or `3 + 2 * production` in a u16.
-        let limit = ((u16::MAX - FIRST_SHIFT) / 2) as usize;
-        if table.states.len() > limit || grammar.productions.len() > limit {
+        // What a reduce entry and a shift entry have room for.
+        let width = 2 + table.end + grammar.nonterminals.len();
+        let longest = grammar.productions.iter().map(|p| p.rhs.len()).max();
+        if grammar.productions.len() > MAX_PRODUCTIONS
+            || longest.unwrap_or(0) >= MAX_PRODUCTION_LENGTH
+            || table.states.len() * width >= 1 << 30
+        {
             return Err(GenerateError::TooLarge);
         }
-        let mut actions = Vec::new();
-        let mut gotos = Vec::new();
-        for state in &table.states {
-            actions.extend(state.actions.iter().map(|entry| match entry[..] {
+        let row = |state: usize| (state * width) as u32;
+        let mut rows = Vec::with_capacity(table.states.len() * width);
+        for (number, state) in table.states.iter().enumerate() {
+            rows.push(lexer.mode_of_state[number] as u32);
+            rows.extend(state.actions.iter().map(|entry| match entry[..] {
                 [] => ERROR,
                 [Action::Accept] => ACCEPT,
-                [Action::Shift(to)] => FIRST_SHIFT + 2 * to as u16,
-                [Action::Reduce(production)] => FIRST_SHIFT + 2 * production as u16 + 1,
+                [Action::Shift(to)] => SHIFT | row(to) << 2,
+                [Action::Reduce(production)] => {
+                    let len = grammar.productions[production].rhs.len() as u32;
+                    REDUCE | (production as u32) << 2 | len << 18
+                }
                 _ => unreachable!("conflicts were refused above"),
             }));
-            // State 0 has no way in, so 0 can stand for "none".
-            gotos.extend(state.gotos.iter().map(|to| to.unwrap_or(0) as u16));
+            // State 0 has no way in, so row 0 can stand for "none".
+            rows.extend(state.gotos.iter().map(|to| to.map_or(0, row)));
         }
         let any_relex = lexer.relexed_entries() > 0;
         Ok(Parser {
             terminals: table.end,
             nonterminals: grammar.nonterminals.len(),
-            actions,
-            gotos,
+            rows,
             production_lhs: grammar
                 .productions
                 .iter()
@@ -118,7 +127,6 @@ impl Parser {
                 .iter()
                 .map(|p| p.rhs.len() as u16)
                 .collect(),
-            mode_of_state: lexer.mode_of_state.iter().map(|&m| m as u16).collect(),
             relex: match any_relex {
                 true => lexer.relex.iter().flatten().copied().collect(),
                 false => Vec::new(),
@@ -138,41 +146,34 @@ impl Parser {
 
     /// The lexer modes in the form the runtime runs; [`Parser::tables`]
     /// borrows them.
-    pub fn modes(&self) -> Vec<Mode<'_>> {
+    pub fn modes(&self) -> Vec<Mode<'_, u32>> {
         self.lexer.modes.iter().map(|m| m.tables.mode()).collect()
     }
 
     /// The tables in the form the runtime runs, to parse without
     /// generating source.
-    pub fn tables<'a>(&'a self, modes: &'a [Mode<'a>]) -> Tables<'a> {
+    pub fn tables<'a>(&'a self, modes: &'a [Mode<'a, u32>]) -> Tables<'a, u32> {
         Tables {
             modes,
-            mode_of_state: &self.mode_of_state,
+            rows: &self.rows,
             terminals: self.terminals,
-            actions: &self.actions,
             nonterminals: self.nonterminals,
-            gotos: &self.gotos,
             production_lhs: &self.production_lhs,
-            production_len: &self.production_len,
             relex: &self.relex,
         }
     }
 
-    /// The bytes of all tables, lexer and parser.
+    /// Whether some lexer mode is too large for `u16` entries, so that
+    /// all are emitted with `u32`.
+    pub fn wide(&self) -> bool {
+        !self.lexer.modes.iter().all(|m| m.tables.fits_u16())
+    }
+
+    /// The bytes of all tables as emitted, lexer and parser.
     pub fn table_bytes(&self) -> usize {
-        let lexer: usize = self
-            .lexer
-            .modes
-            .iter()
-            .map(|m| {
-                let t = &m.tables;
-                256 + 2 * (t.transitions.len() + t.accept.len() + t.accept_at_end.len())
-            })
-            .sum();
-        let parser = self.actions.len() + self.gotos.len() + self.mode_of_state.len();
-        lexer
-            + 2 * (parser + self.production_lhs.len() + self.production_len.len())
-            + self.relex.len()
+        let wide = self.wide();
+        let lexer: usize = self.lexer.modes.iter().map(|m| m.tables.bytes(wide)).sum();
+        lexer + 4 * self.rows.len() + 2 * self.production_lhs.len() + self.relex.len()
     }
 
     /// The parser as one Rust source file, to be a module of its own
@@ -192,12 +193,14 @@ impl Parser {
         }
         out.push_str("}\n\n");
 
+        let entry = if self.wide() { "u32" } else { "u16" };
         for (i, mode) in self.lexer.modes.iter().enumerate() {
-            mode.tables.emit_statics(&mut out, &format!("MODE_{i}_"));
+            mode.tables
+                .emit_statics(&mut out, &format!("MODE_{i}_"), entry);
         }
         let _ = writeln!(
             out,
-            "\n/// The lexer modes.\npub static MODES: [runtime::lexer::Mode<'static>; {}] = [",
+            "\n/// The lexer modes.\npub static MODES: [runtime::lexer::Mode<'static, {entry}>; {}] = [",
             self.lexer.modes.len()
         );
         for (i, mode) in self.lexer.modes.iter().enumerate() {
@@ -207,20 +210,15 @@ impl Parser {
             let _ = writeln!(out, "    {literal},");
         }
         out.push_str("];\n");
-        emit_table(&mut out, "MODE_OF_STATE", "u16", &self.mode_of_state);
-        emit_table(&mut out, "ACTIONS", "u16", &self.actions);
-        emit_table(&mut out, "GOTOS", "u16", &self.gotos);
+        emit_table(&mut out, "ROWS", "u32", &self.rows);
         emit_table(&mut out, "PRODUCTION_LHS", "u16", &self.production_lhs);
-        emit_table(&mut out, "PRODUCTION_LEN", "u16", &self.production_len);
         emit_table(&mut out, "RELEX", "bool", &self.relex);
         let _ = write!(
             out,
             "\n/// The grammar's tables.\n\
-             pub static TABLES: runtime::parser::Tables<'static> = runtime::parser::Tables {{\n    \
-             modes: &MODES,\n    mode_of_state: &MODE_OF_STATE,\n    terminals: {},\n    \
-             actions: &ACTIONS,\n    nonterminals: {},\n    gotos: &GOTOS,\n    \
-             production_lhs: &PRODUCTION_LHS,\n    production_len: &PRODUCTION_LEN,\n    \
-             relex: &RELEX,\n}};\n",
+             pub static TABLES: runtime::parser::Tables<'static, {entry}> = runtime::parser::Tables {{\n    \
+             modes: &MODES,\n    rows: &ROWS,\n    terminals: {},\n    nonterminals: {},\n    \
+             production_lhs: &PRODUCTION_LHS,\n    relex: &RELEX,\n}};\n",
             self.terminals, self.nonterminals,
         );
 

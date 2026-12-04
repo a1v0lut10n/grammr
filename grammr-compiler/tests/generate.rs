@@ -177,11 +177,18 @@ fn a_generated_parser_compiles_and_runs_on_its_own() {
         generate(&file("../bench/src/rustemo_json/json.rustemo")).unwrap(),
     )
     .unwrap();
+    // A grammar whose lexer tables need `u32` entries: `\w` in every script.
+    let unicode = "File: Testing Colon Word+ Comma Word+ Dot;\n\
+                   terminals Testing: 'Тестирање'; Word: /\\w+/; Colon: ':'; Comma: ','; Dot: '.';";
+    let unicode = Parser::new(&Grammar::parse(unicode).unwrap(), &Options::default()).unwrap();
+    assert!(unicode.wide());
+    std::fs::write(dir.join("unicode.rs"), unicode.emit()).unwrap();
     let main = r##"
 #![forbid(unsafe_code)]
 #![deny(warnings)]
 mod calc;
 mod json;
+mod unicode;
 
 /// Evaluates while parsing: the values are numbers.
 struct Eval;
@@ -211,6 +218,8 @@ fn main() {
     let tokens = tree.nodes.iter().filter(|n| n.is_token).count();
     println!("{tokens} {}", json::PRODUCTIONS[tree.node(tree.root).symbol as usize]);
     println!("{}", json::recognize("[1, 2").is_err());
+    let tree = unicode::parse_tree("Тестирање: čokančićem ћу те, é ö.").unwrap();
+    println!("{}", tree.nodes.iter().filter(|n| n.is_token).count());
 }
 "##;
     std::fs::write(dir.join("main.rs"), main).unwrap();
@@ -239,6 +248,6 @@ fn main() {
         .expect("the parser runs");
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout),
-        "Ok(17)\n6 true [\"Plus\", \"Times\", \"Close\"]\n15 Value: Object\ntrue\n"
+        "Ok(17)\n6 true [\"Plus\", \"Times\", \"Close\"]\n15 Value: Object\ntrue\n9\n"
     );
 }
