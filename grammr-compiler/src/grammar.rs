@@ -816,36 +816,50 @@ impl Grammar {
     ///
     /// `prefer`, `finish` and `nofinish` are read but not acted on yet.
     pub fn lexer_mode(&self) -> std::result::Result<ModeSpec, GrammarError> {
-        let error = |span: Span, message: String| GrammarError {
-            message,
-            span: Some(span),
-            line_column: None,
-        };
-        let pattern = |terminal: usize| -> std::result::Result<String, GrammarError> {
-            let terminal = &self.terminals[terminal];
-            match &terminal.recognizer {
-                Some(Recognizer::Literal(text)) => Ok(regex_syntax::escape(text)),
-                Some(Recognizer::Regex(pattern)) => Ok(pattern.clone()),
-                None => Err(error(
-                    terminal.span,
-                    format!("terminal `{}` has no recognizer", terminal.name),
-                )),
-            }
-        };
         let mut terminals = Vec::new();
         for t in self
             .start
             .map_or(Vec::new(), |start| self.terminals_of(start))
         {
-            let terminal = &self.terminals[t];
-            pattern(t)?;
-            terminals.push(crate::lexer::Terminal {
-                name: terminal.name.clone(),
-                recognizer: terminal.recognizer.clone().expect("checked by `pattern`"),
-                priority: terminal.priority,
-            });
+            terminals.push(self.lexer_terminal(t)?);
         }
-        let layout = match self.layout {
+        Ok(ModeSpec {
+            terminals,
+            layout: self.layout_patterns()?,
+        })
+    }
+
+    /// The terminal as the lexer generator takes it; an error if it has
+    /// no recognizer.
+    pub fn lexer_terminal(
+        &self,
+        terminal: usize,
+    ) -> std::result::Result<crate::lexer::Terminal, GrammarError> {
+        let terminal = &self.terminals[terminal];
+        match &terminal.recognizer {
+            Some(recognizer) => Ok(crate::lexer::Terminal {
+                name: terminal.name.clone(),
+                recognizer: recognizer.clone(),
+                priority: terminal.priority,
+            }),
+            None => Err(GrammarError {
+                message: format!("terminal `{}` has no recognizer", terminal.name),
+                span: Some(terminal.span),
+                line_column: None,
+            }),
+        }
+    }
+
+    /// The `Layout` rule as the lexer's layout patterns: see
+    /// [`Grammar::lexer_mode`].
+    pub fn layout_patterns(&self) -> std::result::Result<Vec<String>, GrammarError> {
+        let pattern = |terminal: usize| -> std::result::Result<String, GrammarError> {
+            Ok(match self.lexer_terminal(terminal)?.recognizer {
+                Recognizer::Literal(text) => regex_syntax::escape(&text),
+                Recognizer::Regex(pattern) => pattern,
+            })
+        };
+        Ok(match self.layout {
             None => vec![r"\s+".to_string()],
             Some(layout) => {
                 let mut visiting = Vec::new();
@@ -856,8 +870,7 @@ impl Grammar {
                     .into_iter()
                     .collect()
             }
-        };
-        Ok(ModeSpec { terminals, layout })
+        })
     }
 
     /// What `symbol` derives, as a regular expression; an error if the
