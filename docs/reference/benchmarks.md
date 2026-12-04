@@ -104,6 +104,24 @@ per-token cost (the 17 times) is the larger prize behind it. It also says
 position tracking should be cheap enough to leave on: colap's users want
 spans and pay a tenth of their parse time for them today.
 
+## Ties in a GLR parser's lexer: no cost where there are none (2026-12-04)
+
+`grammr-bench --grammr`, harness at GRM-0016, same machine and
+settings, 10,000 claims, best of 25, two runs. A GLR parser's one head
+now asks of every token whether it is a tie (text several terminals
+match alike). Neither grammar has one.
+
+| Ledger | Builds | Best ms | Before (GRM-0015) |
+|---|---|---|---|
+| cola | forest | 29.0 | 30.6 |
+| cola | AST | 33.1 | 33.1 |
+| JSON | forest | 20.8 | 21.8 |
+| JSON | AST | 22.9 | 23.4 |
+
+- Within the spread of runs: the question costs nothing measurable.
+- What a tie costs where there is one was not measured: none of the
+  98 grammars of the sibling checkouts that generate as GLR has one.
+
 ## A GLR parser's AST, built while parsing (2026-12-04)
 
 `grammr-bench --grammr`, harness at GRM-0015, same machine and

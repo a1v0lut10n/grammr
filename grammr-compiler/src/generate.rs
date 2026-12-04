@@ -35,6 +35,11 @@ pub struct Glr {
     pub nulled_start: Vec<u32>,
     pub nulled: Vec<u16>,
     pub nulled_count: Vec<u64>,
+    /// The terminals of each tie, a kind the lexer gives to text that
+    /// several terminals match: those of tie `i` (kind `terminals + 1
+    /// + i`) are `ties[ties_start[i]..ties_start[i + 1]]`.
+    pub ties_start: Vec<u32>,
+    pub ties: Vec<u16>,
     /// How many entries have more than one action.
     pub conflicts: usize,
 }
@@ -126,7 +131,7 @@ impl Parser {
     }
 
     fn pack(grammar: &Grammar, table: &Table, glr: bool) -> Result<Parser, GenerateError> {
-        let lexer = Lexer::build(grammar, table).map_err(GenerateError::Modes)?;
+        let lexer = Lexer::build_for(grammar, table, glr).map_err(GenerateError::Modes)?;
         // What a reduce entry and a shift entry have room for.
         let width = 2 + table.end + grammar.nonterminals.len();
         let longest = grammar.productions.iter().map(|p| p.rhs.len()).max();
@@ -268,6 +273,15 @@ impl Parser {
                 nulled_start,
                 nulled,
                 nulled_count,
+                ties_start: {
+                    let mut at = 0u32;
+                    let ends = lexer.ties.iter().map(|tie| {
+                        at += tie.len() as u32;
+                        at
+                    });
+                    std::iter::once(0).chain(ends).collect()
+                },
+                ties: lexer.ties.concat(),
                 conflicts,
             }
         });
@@ -336,6 +350,8 @@ impl Parser {
             nulled_start: &glr.nulled_start,
             nulled: &glr.nulled,
             nulled_count: &glr.nulled_count,
+            ties_start: &glr.ties_start,
+            ties: &glr.ties,
         })
     }
 
@@ -445,13 +461,16 @@ impl Parser {
             emit_table(&mut out, "NULLED_START", "u32", &glr.nulled_start);
             emit_table(&mut out, "NULLED", "u16", &glr.nulled);
             emit_table(&mut out, "NULLED_COUNT", "u64", &glr.nulled_count);
+            emit_table(&mut out, "TIES_START", "u32", &glr.ties_start);
+            emit_table(&mut out, "TIES", "u16", &glr.ties);
             let _ = write!(
                 out,
                 "\n/// The grammar's tables for the GLR driver.\n\
                  pub static GLR_TABLES: runtime::glr::GlrTables<'static, {entry}> = runtime::glr::GlrTables {{\n    \
                  lr: TABLES,\n    multiple: &MULTIPLE,\n    rhs_start: &RHS_START,\n    rhs: &RHS,\n    \
                  nulled_start: &NULLED_START,\n    nulled: &NULLED,\n    \
-                 nulled_count: &NULLED_COUNT,\n}};\n",
+                 nulled_count: &NULLED_COUNT,\n    ties_start: &TIES_START,\n    \
+                 ties: &TIES,\n}};\n",
             );
             out.push_str(GLR_API);
         } else {

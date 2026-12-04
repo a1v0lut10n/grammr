@@ -21,6 +21,11 @@
 //!   lengths lead to different levels.
 //! - A reduction's lookahead is that of the head it starts from.
 //!
+//! - Text that several terminals match, with nothing in the lexer's
+//!   rule to choose between them, comes from the lexer as one token of
+//!   a kind that stands for them all (a tie). The head does what it
+//!   would for each: shifts the text as each terminal it can.
+//!
 //! Stack and forest are flat vectors of small records that refer to
 //! each other by index. Nothing is reference counted.
 //!
@@ -69,6 +74,12 @@ pub struct GlrTables<'a, E = u16> {
     /// By nonterminal, in how many ways it derives nothing: 0 if it
     /// cannot, `u64::MAX` for endlessly many (`A: A | EMPTY`).
     pub nulled_count: &'a [u64],
+    /// A kind above the end of input's is a tie: text that several
+    /// terminals match, with nothing to choose between them. Those of
+    /// tie `i` (kind `terminals + 1 + i`) are
+    /// `ties[ties_start[i]..ties_start[i + 1]]`.
+    pub ties_start: &'a [u32],
+    pub ties: &'a [u16],
 }
 
 /// A node of a [`Forest`]: a token, or a nonterminal over a span with
@@ -156,7 +167,11 @@ struct Driver<'t, 'a, 'i, E> {
     /// Tokens already lexed at this position, by mode.
     lexed: Vec<(u32, Token)>,
     reductions: Vec<Reduction>,
-    shifts: Vec<(u32, u32)>,
+    /// A node, the state it shifts to, and the terminal it shifts.
+    shifts: Vec<(u32, u32, u16)>,
+    /// The actions of a node on its lookahead, each with the terminal
+    /// the lookahead is read as.
+    acts: Vec<(u32, u16)>,
     /// Levels still to do, by position.
     pending: std::collections::BTreeMap<u32, Vec<u32>>,
     /// The vectors of levels done, to be levels again.
@@ -216,38 +231,59 @@ impl<E: Entry> Driver<'_, '_, '_, E> {
         token
     }
 
-    fn entry(&self, node: u32) -> u32 {
+    /// The actions of a node on its lookahead, into `self.acts`: of
+    /// its one entry, or of an entry per terminal of a tie. A
+    /// reduction that several terminals ask for is there once.
+    fn node_actions(&mut self, node: u32) {
+        let mut acts = std::mem::take(&mut self.acts);
+        acts.clear();
         let node = &self.nodes[node as usize];
-        match node.token.kind {
-            NO_TOKEN => ERROR,
-            kind => self.tables.lr.rows[node.state as usize + 1 + kind as usize],
+        let terminals = self.tables.lr.terminals;
+        let one = [node.token.kind];
+        let kinds: &[u16] = match node.token.kind {
+            NO_TOKEN => &[],
+            kind if kind as usize <= terminals => &one,
+            tie => {
+                let tie = tie as usize - terminals - 1;
+                &self.tables.ties
+                    [self.tables.ties_start[tie] as usize..self.tables.ties_start[tie + 1] as usize]
+            }
+        };
+        for &kind in kinds {
+            let entry = self.tables.lr.rows[node.state as usize + 1 + kind as usize];
+            let several = self.actions(entry);
+            let actions = match several.len() {
+                0 => std::slice::from_ref(&entry),
+                _ => several,
+            };
+            for &action in actions {
+                let known = action & 3 != 2 && acts.iter().any(|&(a, _)| a == action);
+                if action != ERROR && !known {
+                    acts.push((action, kind));
+                }
+            }
         }
+        self.acts = acts;
     }
 
-    /// A node of the current level starts: its lookahead, its shift,
+    /// A node of the current level starts: its lookahead, its shifts,
     /// its reductions of length 0. Whether it accepts is the result.
     fn start(&mut self, node: u32) -> bool {
         let token = self.lex(self.nodes[node as usize].state);
         self.nodes[node as usize].token = token;
-        let entry = self.entry(node);
+        self.node_actions(node);
         let mut accepts = false;
-        let mut one = |driver: &mut Self, action: u32| match action & 3 {
-            2 => driver.shifts.push((node, action >> 2)),
-            3 if action >> 18 == 0 => driver.reductions.push(Reduction {
-                node,
-                edge: NONE,
-                production: ((action >> 2) & 0xFFFF) as u16,
-                length: 0,
-            }),
-            _ => accepts |= action == ACCEPT,
-        };
-        match self.actions(entry).len() {
-            0 => one(self, entry),
-            count => {
-                for i in 0..count {
-                    let action = self.actions(entry)[i];
-                    one(self, action);
-                }
+        for i in 0..self.acts.len() {
+            let (action, kind) = self.acts[i];
+            match action & 3 {
+                2 => self.shifts.push((node, action >> 2, kind)),
+                3 if action >> 18 == 0 => self.reductions.push(Reduction {
+                    node,
+                    edge: NONE,
+                    production: ((action >> 2) & 0xFFFF) as u16,
+                    length: 0,
+                }),
+                _ => accepts |= action == ACCEPT,
             }
         }
         accepts
@@ -256,24 +292,16 @@ impl<E: Entry> Driver<'_, '_, '_, E> {
     /// An edge of a node of the current level is new: the reductions
     /// whose paths start with it.
     fn reduce_over(&mut self, node: u32, edge: u32) {
-        let entry = self.entry(node);
-        let one = |driver: &mut Self, action: u32| {
+        self.node_actions(node);
+        for i in 0..self.acts.len() {
+            let (action, _) = self.acts[i];
             if action & 3 == 3 && action >> 18 != 0 {
-                driver.reductions.push(Reduction {
+                self.reductions.push(Reduction {
                     node,
                     edge,
                     production: ((action >> 2) & 0xFFFF) as u16,
                     length: action >> 18,
                 });
-            }
-        };
-        match self.actions(entry).len() {
-            0 => one(self, entry),
-            count => {
-                for i in 0..count {
-                    let action = self.actions(entry)[i];
-                    one(self, action);
-                }
             }
         }
     }
@@ -478,6 +506,10 @@ impl<E: Entry> Driver<'_, '_, '_, E> {
                     }
                 }
             };
+            if token.kind as usize > tables.terminals {
+                // Several terminals at once: several heads.
+                return false;
+            }
             let action = rows[state as usize + 1 + token.kind as usize];
             match action & 3 {
                 2 => {
@@ -612,8 +644,12 @@ impl<E: Entry> Driver<'_, '_, '_, E> {
     fn shift(&mut self) {
         self.shifted.clear();
         for i in 0..self.shifts.len() {
-            let (from, state) = self.shifts[i];
-            let token = self.nodes[from as usize].token;
+            let (from, state, kind) = self.shifts[i];
+            // The text, as the terminal this shift reads it as.
+            let token = Token {
+                kind,
+                ..self.nodes[from as usize].token
+            };
             let label = match self.shifted.iter().find(|(t, _)| *t == token) {
                 Some(&(_, label)) => label,
                 None => {
@@ -718,6 +754,10 @@ impl<'i, E: Entry> Driver<'_, '_, 'i, E> {
                     }
                 }
             };
+            if token.kind as usize > tables.terminals {
+                // Several terminals at once: several heads.
+                return Turn::Graph;
+            }
             let action = rows[state as usize + 1 + token.kind as usize];
             match action & 3 {
                 2 => {
@@ -1000,6 +1040,7 @@ fn run<'i, A: Actions<'i>, E: Entry>(
         lexed: Vec::new(),
         reductions: Vec::new(),
         shifts: Vec::new(),
+        acts: Vec::new(),
         pending: std::collections::BTreeMap::new(),
         spare: Vec::new(),
         shifted: Vec::new(),
@@ -1099,7 +1140,12 @@ fn run<'i, A: Actions<'i>, E: Entry>(
                     state: (node.state as usize / tables.lr.width()) as u16,
                     found: match node.token.kind {
                         NO_TOKEN => None,
-                        kind => Some(kind),
+                        kind if kind as usize <= tables.lr.terminals => Some(kind),
+                        // Of a tie, the first terminal.
+                        tie => {
+                            let tie = tie as usize - tables.lr.terminals - 1;
+                            Some(tables.ties[tables.ties_start[tie] as usize])
+                        }
                     },
                 });
             }

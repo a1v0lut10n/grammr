@@ -26,7 +26,7 @@
 //! GLR tables).
 
 use crate::grammar::{Grammar, GrammarError};
-use crate::lexer::{DEAD, LexerError, ModeTables, START};
+use crate::lexer::{DEAD, LexerError, ModeTables, START, Ties};
 use crate::table::{Action, Table};
 use grammr::lexer::Lexed;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -67,6 +67,10 @@ pub struct Lexer {
     pub reductions: usize,
     /// Why, for every entry marked.
     pub instabilities: Vec<Instability>,
+    /// For a GLR parser: the sets of terminals that match the same
+    /// text with nothing to choose between them. Set `i` is the kind
+    /// `terminals + 1 + i` in the modes' tables.
+    pub ties: Vec<Vec<u16>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,6 +184,20 @@ impl Lexer {
     /// The modes of the table's states, and the reductions after which
     /// the lookahead must be lexed again.
     pub fn build(grammar: &Grammar, table: &Table) -> Result<Lexer, ModesError> {
+        Lexer::build_for(grammar, table, false)
+    }
+
+    /// [`Lexer::build`]; with `glr`, terminals that match the same
+    /// text are not chosen between by their order in the grammar: they
+    /// are found together (`ties`), for the parser to try each.
+    pub fn build_for(grammar: &Grammar, table: &Table, glr: bool) -> Result<Lexer, ModesError> {
+        // The kinds: terminals, the end of input, ties, then layout,
+        // which with ties starts as high as it can.
+        let ties = glr.then(|| Ties::new(table.end as u16 + 1));
+        let first_layout_kind = match glr {
+            true => u16::MAX - 2 - grammar.layout_patterns().map_or(0, |l| l.len() as u16),
+            false => table.end as u16,
+        };
         let layout = grammar.layout_patterns().map_err(ModesError::Grammar)?;
         let names: Vec<String> = grammar.terminals.iter().map(|t| t.name.clone()).collect();
         let mut modes: Vec<LexerMode> = Vec::new();
@@ -202,9 +220,14 @@ impl Lexer {
                 .map(|&t| t as u16)
                 .zip(&with_kinds)
                 .collect();
-            let tables =
-                ModeTables::build_with_kinds(&with_kinds, &layout, table.end as u16, names.clone())
-                    .map_err(ModesError::Lexer)?;
+            let tables = ModeTables::build_with_kinds(
+                &with_kinds,
+                &layout,
+                first_layout_kind,
+                names.clone(),
+                ties.as_ref(),
+            )
+            .map_err(ModesError::Lexer)?;
             mode_of.insert(terminals.clone(), modes.len());
             mode_of_state.push(modes.len());
             modes.push(LexerMode { terminals, tables });
@@ -289,6 +312,13 @@ impl Lexer {
             relex,
             reductions,
             instabilities: instabilities.into_iter().collect(),
+            ties: {
+                let ties = ties.map_or_else(Vec::new, Ties::into_sets);
+                if glr && table.end + 1 + ties.len() >= first_layout_kind as usize {
+                    return Err(ModesError::Lexer(LexerError::TooManyTerminals));
+                }
+                ties
+            },
         })
     }
 
@@ -300,8 +330,19 @@ impl Lexer {
 
     /// An instability in words.
     pub fn describe(&self, grammar: &Grammar, instability: &Instability) -> String {
-        let name =
-            |t: Option<usize>, none: &'static str| t.map_or(none, |t| &grammar.terminals[t].name);
+        // A kind above the terminals' is a tie: its terminals' names.
+        let name = |t: Option<usize>, none: &'static str| -> String {
+            let terminal = |t: usize| grammar.terminals[t].name.as_str();
+            match t {
+                None => none.to_string(),
+                Some(t) if t < grammar.terminals.len() => terminal(t).to_string(),
+                Some(t) => {
+                    let tied = self.ties[t - grammar.terminals.len() - 1].iter();
+                    let names: Vec<&str> = tied.map(|&t| terminal(t as usize)).collect();
+                    format!("any of {}", names.join(", "))
+                }
+            }
+        };
         let names = |mode: usize| -> BTreeMap<usize, &str> {
             let terminals = self.modes[mode].terminals.iter();
             terminals
@@ -318,7 +359,8 @@ impl Lexer {
             "{} may be {} where a reduction adds {} to what is expected",
             name(instability.token, "layout"),
             match instability.instead {
-                same if same == instability.token && same.is_some() => "longer or shorter",
+                same if same == instability.token && same.is_some() =>
+                    "longer or shorter".to_string(),
                 other => name(other, "layout or nothing"),
             },
             added.join(", "),

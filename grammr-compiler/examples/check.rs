@@ -87,13 +87,26 @@ fn check(text: &str, verbose: bool) -> Result<String, String> {
         }
         Err(error) => report.push_str(&format!("; no table: {error}")),
     }
-    // What a GLR parser's right-nulled table leaves to the driver.
-    if let Ok(parser) = grammr_compiler::generate::Parser::glr(&grammar) {
-        let glr = parser.glr.as_ref().expect("a GLR parser");
-        report.push_str(&format!(
-            "; GLR: {} entries of several actions",
-            glr.conflicts
-        ));
+    // What a GLR parser's right-nulled table leaves to the driver,
+    // and its lexer: terminals that match the same text.
+    if let Ok(table) = Table::build(&grammar, &Options::glr()) {
+        if let Ok(parser) = grammr_compiler::generate::Parser::glr(&grammar) {
+            let glr = parser.glr.as_ref().expect("a GLR parser");
+            report.push_str(&format!(
+                "; GLR: {} entries of several actions",
+                glr.conflicts
+            ));
+        }
+        if let Ok(lexer) = Lexer::build_for(&grammar, &table, true) {
+            let name = |&t: &u16| grammar.terminals[t as usize].name.as_str();
+            let ties = lexer.ties.iter();
+            let ties: Vec<String> = ties
+                .map(|tie| tie.iter().map(name).collect::<Vec<_>>().join(" = "))
+                .collect();
+            if !ties.is_empty() {
+                report.push_str(&format!(", {} ties ({})", ties.len(), ties.join("; ")));
+            }
+        }
     }
     Ok(report)
 }

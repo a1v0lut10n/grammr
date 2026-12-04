@@ -513,3 +513,75 @@ fn values_go_through_the_graph_and_back() {
     let input = "c; b n+n+n; c; b n; b n+n+n+n; c;";
     assert_eq!(trees(&grammar, &parser, input).unwrap().len(), 10);
 }
+
+/// Text that several terminals match, with nothing in the lexer's rule
+/// to choose between them, is read as each.
+#[test]
+fn text_that_is_several_terminals() {
+    let text = "S: A | B;\nA: Word;\nB: Name;\nterminals Word: /[a-z]+/; Name: /[a-z][a-z0-9]*/;";
+    let (grammar, parser) = glr(text);
+    assert_eq!(
+        trees(&grammar, &parser, "abc").unwrap(),
+        ["S(A(abc))", "S(B(abc))"]
+    );
+    // The longest match still wins, and so does a priority.
+    assert_eq!(trees(&grammar, &parser, "ab1").unwrap(), ["S(B(ab1))"]);
+    let (grammar, parser) = glr(&text.replace("/[a-z]+/;", "/[a-z]+/ {15};"));
+    assert_eq!(trees(&grammar, &parser, "abc").unwrap(), ["S(A(abc))"]);
+    // A string terminal wins over a regex.
+    let (grammar, parser) =
+        glr("S: A | B;\nA: 'if';\nB: Name;\nterminals If: 'if'; Name: /[a-z]+/;");
+    assert_eq!(trees(&grammar, &parser, "if").unwrap(), ["S(A(if))"]);
+    // However long the regex's match (rustemo's rule, kept as it is):
+    // `iff` is `if` and then an `f` nothing expects.
+    assert_eq!(trees(&grammar, &parser, "iff").unwrap_err().at, 2);
+    assert_eq!(trees(&grammar, &parser, "fi").unwrap(), ["S(B(fi))"]);
+
+    // Three at once, and what follows decides between them.
+    let text = "S: Item+;\nItem: A ';' | B '!' | C '!' | D;\nA: Word;\nB: Name;\nC: Any;\nD: Num;\n\
+                terminals Word: /[a-z]+/; Name: /[a-z][a-z0-9]*/; Any: /[a-z0-9]+/; Num: /[0-9]+/;\n\
+                Semi: ';'; Bang: '!';";
+    let (grammar, parser) = glr(text);
+    // What each tree reads the words and numbers as, in order.
+    let read = |input: &str| -> Vec<String> {
+        let found = trees(&grammar, &parser, input).unwrap();
+        let read = |tree: &String| -> String {
+            let parts = tree.split(['(', ' ']).filter(|part| part.ends_with(')'));
+            let parts = tree
+                .split("Item(")
+                .skip(1)
+                .zip(parts)
+                .map(|(item, _)| &item[..item.find(')').unwrap() + 1]);
+            parts.collect::<Vec<_>>().join(" ")
+        };
+        found.iter().map(read).collect()
+    };
+    assert_eq!(read("7 abc; 8 9 abc;"), ["D(7) A(abc) D(8) D(9) A(abc)"]);
+    assert_eq!(read("abc! 7"), ["B(abc) D(7)", "C(abc) D(7)"]);
+    // `7` is a number, or anything followed by `!`.
+    assert_eq!(read("7!"), ["C(7)"]);
+    assert_eq!(trees(&grammar, &parser, "a1!").unwrap().len(), 2);
+    assert_eq!(trees(&grammar, &parser, "abc! abc! abc;").unwrap().len(), 4);
+    // Every reading of the second word wants `;` or `!` next.
+    let error = trees(&grammar, &parser, "abc; abc abc").unwrap_err();
+    assert_eq!((error.at, error.found), (9, None));
+    assert!(trees(&grammar, &parser, "abc").is_err());
+}
+
+/// rustemo's tests of lexical disambiguation in GLR, with its default
+/// settings (the grammars are rustemo's, `tests/src/glr/lexical_ambiguity`).
+#[test]
+fn rustemos_rule_decides_what_it_decides() {
+    // The higher priority, though the match is shorter.
+    let (grammar, parser) = glr("S: 'a' A 'one'?;\nA: 'firstone' | 'first';\n\
+         terminals TA: 'a'; One: 'one'; FO: 'firstone'; F: 'first' {15};");
+    assert_eq!(trees(&grammar, &parser, "a firstone").unwrap().len(), 1);
+    // The same priority: the longer string.
+    let (grammar, parser) = glr("S: 'a' A 'one'?;\nA: 'firstone' | 'first';\n\
+         terminals TA: 'a'; One: 'one'; FO: 'firstone'; F: 'first';");
+    assert_eq!(trees(&grammar, &parser, "a firstone").unwrap().len(), 1);
+    // A string over a regex, though the regex matches more.
+    let (grammar, parser) = glr("S: 's' A;\nA: 'a' Float | Complex;\n\
+         terminals Ta: 'a'; Ts: 's'; Float: /\\d+\\.\\d+/; Complex: /a \\d+\\.\\d+/;");
+    assert_eq!(trees(&grammar, &parser, "s a 42.42").unwrap().len(), 1);
+}

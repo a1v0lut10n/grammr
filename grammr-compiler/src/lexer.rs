@@ -16,6 +16,10 @@
 //! 3. among regexes, the longest match;
 //! 4. then the order of the terminals.
 //!
+//! For a GLR parser the rule ends at 3: terminals it does not choose
+//! between match together, as a *tie*, and the parser tries each (see
+//! [`Ties`]).
+//!
 //! Layout ranks below every terminal: it is what is recognised where no
 //! terminal matches.
 //!
@@ -143,6 +147,41 @@ pub struct ModeTables {
     pub kind_names: Vec<String>,
 }
 
+/// The sets of terminals the modes of a GLR parser's lexer found
+/// matching the same text with nothing to choose between them. A set
+/// has a kind of its own, from `first_kind` up in the order found,
+/// which is what the lexer reports: the kinds of a grammar's terminals
+/// and of the end of input are below, those of layout above.
+#[derive(Debug, Default)]
+pub struct Ties {
+    pub first_kind: u16,
+    sets: std::cell::RefCell<Vec<Vec<u16>>>,
+}
+
+impl Ties {
+    pub fn new(first_kind: u16) -> Ties {
+        Ties {
+            first_kind,
+            sets: Default::default(),
+        }
+    }
+
+    /// The kind of a set of terminals' kinds, ascending.
+    fn kind(&self, set: Vec<u16>) -> u16 {
+        let mut sets = self.sets.borrow_mut();
+        let at = sets.iter().position(|s| *s == set).unwrap_or_else(|| {
+            sets.push(set);
+            sets.len() - 1
+        });
+        self.first_kind + at as u16
+    }
+
+    /// The sets, by kind less `first_kind`.
+    pub fn into_sets(self) -> Vec<Vec<u16>> {
+        self.sets.into_inner()
+    }
+}
+
 /// One pattern of the mode: a terminal or a layout pattern.
 struct Component {
     name: String,
@@ -210,19 +249,23 @@ impl ModeTables {
         }
         let terminals: Vec<(u16, &Terminal)> = (0..).zip(&spec.terminals).collect();
         let names = spec.terminals.iter().map(|t| t.name.clone()).collect();
-        ModeTables::build_with_kinds(&terminals, &spec.layout, spec.terminals.len() as u16, names)
+        let end = spec.terminals.len() as u16;
+        ModeTables::build_with_kinds(&terminals, &spec.layout, end, names, None)
     }
 
     /// Build the automaton of a mode whose terminals have the kinds
     /// given: a mode of some of a grammar's terminals, each keeping the
     /// kind it has in the grammar. Layout patterns get the kinds from
     /// `first_layout_kind` up; `kind_names` are the names of all kinds
-    /// below it. The terminals' order breaks ties, as in [`ModeSpec`].
+    /// below it. The terminals' order breaks ties, as in [`ModeSpec`];
+    /// with `ties`, it does not, and terminals that tie are reported
+    /// together, as the kind `ties` gives their set.
     pub fn build_with_kinds(
         terminals: &[(u16, &Terminal)],
         layout: &[String],
         first_layout_kind: u16,
         kind_names: Vec<String>,
+        ties: Option<&Ties>,
     ) -> Result<ModeTables, LexerError> {
         if first_layout_kind as usize + layout.len() >= u16::MAX as usize {
             return Err(LexerError::TooManyTerminals);
@@ -260,10 +303,21 @@ impl ModeTables {
         // The best component in a match state, by rank and then by order,
         // as (rank, kind + 1). All of them match at the same position.
         let best = |tuple: &[StateID]| -> Option<(u32, u16)> {
-            (0..tuple.len())
-                .filter(|&i| components[i].dfa.is_match_state(tuple[i]))
-                .max_by_key(|&i| (components[i].rank, std::cmp::Reverse(i)))
-                .map(|i| (components[i].rank, components[i].accept))
+            let matching =
+                || (0..tuple.len()).filter(|&i| components[i].dfa.is_match_state(tuple[i]));
+            let first = matching().max_by_key(|&i| (components[i].rank, std::cmp::Reverse(i)))?;
+            let rank = components[first].rank;
+            // Layout patterns (rank 0) never tie: which one it was
+            // does not matter.
+            if let (Some(ties), true) = (ties, rank > 0) {
+                let tied = matching().filter(|&i| components[i].rank == rank);
+                let mut tied: Vec<u16> = tied.map(|i| components[i].accept - 1).collect();
+                if tied.len() > 1 {
+                    tied.sort_unstable();
+                    return Some((rank, ties.kind(tied) + 1));
+                }
+            }
+            Some((rank, components[first].accept))
         };
         // Normalise a tuple reached with `seen` as the best rank so far:
         // its accept entry, and its key.
