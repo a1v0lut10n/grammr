@@ -60,10 +60,16 @@ number of tokens the ledger holds.
 
 `--grammr` runs the parsers grammr generates for the same two grammars
 (`build.rs` writes one self-contained source file each, included as a
-module). Each is run recognising only and building its concrete syntax
-tree; a tree must hold exactly the tokens the ledger holds. The tree is
-not the typed AST the baselines build, which grammr does not generate
-yet, so these rows are not in the main table.
+module). Each is run three ways: recognising only, building its
+concrete syntax tree, and building its typed AST. A tree must hold
+exactly the tokens the ledger holds; an AST is read back and must hold
+the ledger's claims, fields and sum of weights, as the baselines' ASTs
+must.
+
+The AST rows are the ones to hold against the rustemo rows of the main
+table, with one difference: grammr's AST borrows its text from the input
+(`&str`), rustemo's default actions copy each into a `String`. Both
+carry spans.
 
 ## How it measures
 

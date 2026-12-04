@@ -38,6 +38,8 @@ pub struct Parser {
     pub nonterminal_names: Vec<String>,
     /// Each production as text: `Expr: Expr Plus Term`.
     pub production_texts: Vec<String>,
+    /// The module `ast`: the typed syntax tree and its actions.
+    pub ast: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +118,7 @@ impl Parser {
         Ok(Parser {
             terminals: table.end,
             nonterminals: grammar.nonterminals.len(),
+            ast: crate::ast::Ast::infer(grammar).emit(grammar),
             rows,
             production_lhs: grammar
                 .productions
@@ -295,6 +298,7 @@ pub fn expected(error: &ParseError) -> Vec<&'static str> {
 }
 "#,
         );
+        out.push_str(&self.ast);
         out
     }
 }

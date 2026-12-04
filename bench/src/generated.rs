@@ -4,15 +4,15 @@
 //!
 //! `build.rs` generates one parser per grammar file, the same files the
 //! rustemo baselines are generated from. Each is a self-contained
-//! module: its tables and its copy of the runtime. They are run two
-//! ways: recognising only (lexer and driver, nothing built), and
-//! building the concrete syntax tree.
+//! module: its tables and its copy of the runtime. They are run three
+//! ways: recognising only (lexer and driver, nothing built), building
+//! the concrete syntax tree, and building the typed AST.
 //!
-//! The tree is not what the baselines build. rustemo's parsers build a
-//! typed AST with owned strings, serde_json a `Value`; grammr's tree is
-//! every token and every reduction as nodes of spans in two vectors.
-//! grammr does not generate typed ASTs yet, so the rows say what the
-//! lexer, the driver and a tree cost, not what an AST will.
+//! The AST is the row to hold against the baselines' AST rows, with
+//! one difference to keep in mind: grammr's AST borrows its text from
+//! the input (`&str`), rustemo's default actions copy it (`String`).
+//! Both carry spans; rustemo's on every node and token, grammr's on
+//! structs, a token's being where its slice lies.
 
 use crate::ledger::{self, Format};
 use crate::lexers::{cola_tokens, json_tokens};
@@ -30,37 +30,115 @@ pub mod json {
     include!(concat!(env!("OUT_DIR"), "/grammr_json_parser.rs"));
 }
 
-/// One timed parse: the time, and the tokens found (`None` when the
-/// run builds nothing to count them in).
-type Run = fn(&str) -> Result<(Duration, Option<usize>), String>;
+/// One timed parse of a ledger of so many claims, checked: the time.
+type Run = fn(&str, usize) -> Result<Duration, String>;
 
 macro_rules! runs {
-    ($parser:ident) => {{
-        fn recognize(text: &str) -> Result<(Duration, Option<usize>), String> {
+    ($parser:ident, $tokens:ident, $ast:ident) => {{
+        fn recognize(text: &str, _: usize) -> Result<Duration, String> {
             let text = black_box(text);
             let start = Instant::now();
             let result = $parser::recognize(text);
             let elapsed = start.elapsed();
             match black_box(result) {
-                Ok(()) => Ok((elapsed, None)),
+                Ok(()) => Ok(elapsed),
                 Err(e) => Err(format!("syntax error at byte {}", e.at)),
             }
         }
-        fn tree(text: &str) -> Result<(Duration, Option<usize>), String> {
+        fn tree(text: &str, claims: usize) -> Result<Duration, String> {
             let text = black_box(text);
             let start = Instant::now();
             let result = $parser::parse_tree(text);
             let elapsed = start.elapsed();
-            match black_box(result) {
-                Ok(tree) => {
-                    let tokens = tree.nodes.iter().filter(|n| n.is_token).count();
-                    Ok((elapsed, Some(tokens)))
-                }
-                Err(e) => Err(format!("syntax error at byte {}", e.at)),
+            let tree = black_box(result).map_err(|e| format!("syntax error at byte {}", e.at))?;
+            let tokens = tree.nodes.iter().filter(|n| n.is_token).count();
+            if tokens != $tokens(claims) {
+                return Err(format!(
+                    "{tokens} tokens in the tree, {} in the ledger",
+                    $tokens(claims)
+                ));
+            }
+            Ok(elapsed)
+        }
+        fn ast(text: &str, claims: usize) -> Result<Duration, String> {
+            let text = black_box(text);
+            let start = Instant::now();
+            let result = $parser::ast::parse(text);
+            let elapsed = start.elapsed();
+            let ast = black_box(result).map_err(|e| format!("syntax error at byte {}", e.at))?;
+            let found = $ast(&ast)?;
+            let expected = ledger::expected(claims);
+            if found != (expected.claims, expected.fields, expected.weight_sum) {
+                return Err(format!("the AST holds {found:?}, the ledger {expected:?}"));
+            }
+            Ok(elapsed)
+        }
+        [
+            ("nothing", recognize as Run),
+            ("syntax tree", tree as Run),
+            ("AST", ast as Run),
+        ]
+    }};
+}
+
+/// What a ledger's AST adds up to: claims, fields, the sum of weights.
+type Summary = Result<(usize, usize, u64), String>;
+
+fn cola_summary(ast: &[cola::ast::Entity]) -> Summary {
+    use cola::ast::{Entity, FieldValue, Item, Scalar};
+    let [Entity::PluralEntity(ledger)] = ast else {
+        return Err("expected one plural entity".into());
+    };
+    let (mut fields, mut weights) = (0, 0);
+    for item in &ledger.entity_definition {
+        let Item::Entity(Entity::SingularEntity(claim)) = item else {
+            return Err("not a claim at ledger level".into());
+        };
+        for item in &claim.entity_definition {
+            let (Item::Field(field) | Item::C2(field)) = item else {
+                continue;
+            };
+            fields += 1;
+            if field.identifier == "weight" {
+                let FieldValue::Scalar(Scalar::Number(n)) = field.field_value else {
+                    return Err("weight is not a number".into());
+                };
+                weights += n.parse::<u64>().map_err(|_| "weight is not an integer")?;
             }
         }
-        [("nothing", recognize as Run), ("syntax tree", tree as Run)]
-    }};
+    }
+    Ok((ledger.entity_definition.len(), fields, weights))
+}
+
+fn json_summary(ast: &json::ast::Value) -> Summary {
+    use json::ast::{Member, Value};
+    fn members<'a, 'i>(value: &'a Value<'i>) -> Result<&'a [Member<'i>], String> {
+        match value {
+            Value::Object(members) => Ok(members),
+            _ => Err("expected an object".into()),
+        }
+    }
+    // Keys are the token text as written, quotes included.
+    let [ledger] = members(ast)? else {
+        return Err("expected one top-level member".into());
+    };
+    let claims = members(&ledger.value)?;
+    let (mut fields, mut weights) = (0, 0);
+    for claim in claims {
+        for field in members(&claim.value)? {
+            if matches!(field.value, Value::Object(_)) {
+                continue;
+            }
+            fields += 1;
+            if field.json_string == "\"weight\"" {
+                let Value::JsonNumber(n) = field.value else {
+                    return Err("weight is not a number".into());
+                };
+                weights += n.parse::<u64>().map_err(|_| "weight is not an integer")?;
+            }
+        }
+    }
+    Ok((claims.len(), fields, weights))
 }
 
 #[derive(Debug, Clone)]
@@ -75,16 +153,24 @@ pub struct Row {
 }
 
 /// Parse the cola and JSON ledgers of each size `rounds` times after one
-/// warm-up. Fails on a syntax error, or if a tree does not hold exactly
-/// the tokens the ledger holds.
+/// warm-up. Fails on a syntax error, if a tree does not hold exactly
+/// the tokens the ledger holds, or if an AST does not hold its claims.
 pub fn run(sizes: &[usize], rounds: usize) -> Result<Vec<Row>, String> {
     /// How many tokens a ledger of a given size holds.
     type Expected = fn(usize) -> usize;
     /// A parser's runs, by what they build.
-    type Runs = [(&'static str, Run); 2];
+    type Runs = [(&'static str, Run); 3];
     let parsers: [(Format, Runs, Expected); 2] = [
-        (Format::Cola, runs!(cola), cola_tokens),
-        (Format::Json, runs!(json), json_tokens),
+        (
+            Format::Cola,
+            runs!(cola, cola_tokens, cola_summary),
+            cola_tokens,
+        ),
+        (
+            Format::Json,
+            runs!(json, json_tokens, json_summary),
+            json_tokens,
+        ),
     ];
     let mut rows = Vec::new();
     for &claims in sizes {
@@ -93,15 +179,8 @@ pub fn run(sizes: &[usize], rounds: usize) -> Result<Vec<Row>, String> {
             for (builds, run) in runs {
                 let mut times = Vec::new();
                 for round in 0..=rounds.max(1) {
-                    let (elapsed, tokens) =
-                        run(&text).map_err(|e| format!("{}: {e}", format.name()))?;
-                    if tokens.is_some_and(|tokens| tokens != expected(claims)) {
-                        return Err(format!(
-                            "{}: {tokens:?} tokens in the tree, {} in the ledger",
-                            format.name(),
-                            expected(claims)
-                        ));
-                    }
+                    let elapsed =
+                        run(&text, claims).map_err(|e| format!("{}: {e}", format.name()))?;
                     if round > 0 {
                         times.push(elapsed);
                     }

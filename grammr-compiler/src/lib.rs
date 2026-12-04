@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod ast;
 pub mod generate;
 pub mod grammar;
 mod lang;
