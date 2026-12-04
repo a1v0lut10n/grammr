@@ -320,3 +320,29 @@ one
 "###;
     assert_eq!(String::from_utf8_lossy(&ran.stdout), expected);
 }
+
+/// A parser says which grammar it is the parser of.
+#[test]
+fn a_parser_carries_the_fingerprint_of_its_grammar() {
+    use grammr_compiler::generate::{fingerprint, generate_glr};
+    let grammar = "S: X;\nterminals X: 'x';";
+    // FNV-1a's own test vectors.
+    assert_eq!(fingerprint(""), 0xcbf2_9ce4_8422_2325);
+    assert_eq!(fingerprint("a"), 0xaf63_dc4c_8601_ec8c);
+    assert_eq!(fingerprint("foobar"), 0x8594_4171_f739_67e8);
+    let line = format!(
+        "#[allow(dead_code)]\npub const GRAMMAR_FINGERPRINT: u64 = 0x{:016x};\n",
+        fingerprint(grammar)
+    );
+    assert!(generate(grammar).unwrap().ends_with(&line));
+    assert!(generate_glr(grammar).unwrap().ends_with(&line));
+    // Another grammar, another fingerprint; other line endings, the same.
+    assert_ne!(
+        fingerprint(grammar),
+        fingerprint("S: X;\nterminals X: 'y';")
+    );
+    assert_eq!(
+        fingerprint(grammar),
+        fingerprint("S: X;\r\nterminals X: 'x';")
+    );
+}

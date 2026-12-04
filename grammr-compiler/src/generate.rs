@@ -99,15 +99,47 @@ impl std::error::Error for GenerateError {}
 /// A grammar's text in, the source of its LR parser out. A grammar
 /// with conflicts is refused: see [`generate_glr`].
 pub fn generate(grammar: &str) -> Result<String, GenerateError> {
+    let text = grammar;
     let grammar = Grammar::parse(grammar).map_err(GenerateError::Grammar)?;
-    Ok(Parser::new(&grammar, &Options::default())?.emit())
+    Ok(signed(
+        Parser::new(&grammar, &Options::default())?.emit(),
+        text,
+    ))
 }
 
 /// A grammar's text in, the source of its GLR parser out: for a
 /// grammar an LR table has conflicts on, ambiguous or not.
 pub fn generate_glr(grammar: &str) -> Result<String, GenerateError> {
+    let text = grammar;
     let grammar = Grammar::parse(grammar).map_err(GenerateError::Grammar)?;
-    Ok(Parser::glr(&grammar)?.emit())
+    Ok(signed(Parser::glr(&grammar)?.emit(), text))
+}
+
+/// A number that stands for a grammar's text: FNV-1a, 64 bits, over its
+/// bytes, carriage returns left out (so that a checkout with other line
+/// endings is the same grammar). A generated parser carries the
+/// fingerprint of the grammar it was made from as
+/// `GRAMMAR_FINGERPRINT`: where the parser is checked in, a test of a
+/// few lines can tell that the grammar has changed since.
+pub fn fingerprint(grammar: &str) -> u64 {
+    let bytes = grammar.bytes().filter(|&byte| byte != b'\r');
+    bytes.fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+/// A parser's source with the fingerprint of its grammar.
+fn signed(mut parser: String, grammar: &str) -> String {
+    let _ = write!(
+        parser,
+        "\n/// The fingerprint of the grammar this parser was generated from:\n\
+         /// FNV-1a (64 bits) over the bytes of its text, carriage returns left\n\
+         /// out. If the grammar's is another, the parser is not that grammar's.\n\
+         #[allow(dead_code)]\n\
+         pub const GRAMMAR_FINGERPRINT: u64 = 0x{:016x};\n",
+        fingerprint(grammar)
+    );
+    parser
 }
 
 impl Parser {

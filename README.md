@@ -236,6 +236,21 @@ The generated file is a module: `mod calc;` and it is in use. It can
 be checked in, and the crate then needs grammr neither to build nor
 to run. A file that grammr did not generate is never overwritten.
 
+A parser that is checked in can fall behind its grammar. It carries
+the grammar's fingerprint, so a test in the crate can tell:
+
+```rust
+#[test]
+fn the_parser_is_the_grammars() {
+    // FNV-1a, 64 bits, carriage returns left out.
+    let grammar = include_str!("calc.grammr").bytes().filter(|&b| b != b'\r');
+    let fingerprint = grammar.fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    assert_eq!(calc::GRAMMAR_FINGERPRINT, fingerprint, "run grammr again");
+}
+```
+
 `--check` says what grammr makes of a grammar (the sizes of the lexer
 and the table, conflicts, lexer modes):
 
@@ -300,6 +315,7 @@ tables and a copy of the runtime that runs them.
 | `parse(input, &mut actions)` | whatever your `Actions` build from tokens and reductions |
 | `recognize(input)` | nothing: is the input in the language? |
 | `expected(&error)` | the names of the terminals expected where a parse stopped |
+| `GRAMMAR_FINGERPRINT` | which grammar text the parser was generated from |
 
 A GLR parser has `parse_forest(input)` as well, with
 `forest.solutions()`, `tree(&mut forest, input, index)` and
