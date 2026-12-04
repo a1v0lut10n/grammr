@@ -6,8 +6,10 @@ its grammar notation as a starting point; what changes is the generated
 code and the runtime underneath it, which are designed for parsing speed.
 
 **Status: early.** grammr reads a grammar (in rustemo's grammar
-language), builds its LR tables and generates a lexer with a mode per
-parser state; it does not emit a parser yet. The grammar reader runs on a rustemo-generated parser as
+language) and generates an LR parser for it as one self-contained Rust
+source file, with no run-time dependency. The parser builds a concrete
+syntax tree or runs the client's own actions; typed ASTs and GLR are not
+there yet. The grammar reader runs on a rustemo-generated parser as
 a bootstrap, to be replaced by one grammr generates itself. The
 repository also holds the analyses and the
 [design](docs/design/2026-12-04-lexer-and-runtime-contract.md) the work
@@ -32,8 +34,8 @@ and the first lexer measurements are in
 ## Project layout
 
 ```
-grammr/            runtime crate for generated parsers (so far: the lexer loop)
-grammr-compiler/   the generator (so far: grammar front end, lexer generator, LR table builder, lexer modes per state)
+grammr/            the runtime (lexer loop, LR driver), which generated parsers embed a copy of
+grammr-compiler/   the generator (grammar front end, lexer modes, LR tables, parser emission)
 bench/             benchmark harness: cola on rustemo against JSON, YAML, TOML
 docs/              analyses, design records, journal (see docs/README.md)
 ```
