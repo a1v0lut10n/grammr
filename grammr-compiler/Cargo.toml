@@ -12,6 +12,11 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+# The command-line tool is named for the project.
+[[bin]]
+name = "grammr"
+path = "src/main.rs"
+
 [dependencies]
 grammr = { path = "../grammr", version = "0.0.0" }
 # Generation-time only: terminal patterns are compiled to automata here and

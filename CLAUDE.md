@@ -13,9 +13,11 @@ may not. Named on the same wavelength as `claimr` (sibling checkout
 `../claimr`), whose constraint solving is being explored as part of the
 grammar notation.
 
-Grammar files have the extension `.grammr` (grammr does not look at
-it; the language is still rustemo's, and the bench grammars keep
-`.rustemo` because rustemo, which reads them too, insists on it).
+Grammar files have the extension `.grammr`: the command-line tool
+finds them by it in a directory, and reads a file that is named
+whatever its name. The language is still rustemo's, and the bench
+grammars keep `.rustemo` because rustemo, which reads them too,
+insists on it.
 
 Cargo workspace:
 
@@ -37,6 +39,10 @@ Cargo workspace:
   it all and emits a parser as one self-contained source file.
   `src/ast.rs` infers a typed AST from the grammar and emits its types
   and the actions that build them (module `ast` of a generated parser).
+  `src/main.rs` is the command-line tool, the binary `grammr`
+  (`grammr --help`); it takes its arguments apart itself, so that the
+  generator depends on nothing generating does not need. It is run as
+  a program by `tests/cli.rs`.
   A parser builds that AST, a concrete syntax tree, or the client's own
   actions. For a grammar with conflicts `generate_glr` emits a GLR
   parser: a right-nulled table (`Options::glr()`) run by the RNGLR
@@ -99,7 +105,8 @@ cargo run --release -p grammr-bench       # the benchmark table (see bench/READM
 cargo run --release -p grammr-bench -- --cola-factors   # cola's cost factors on rustemo
 cargo run --release -p grammr-bench -- --lexers         # grammr's generated lexers, tokens only
 cargo run --release -p grammr-bench -- --grammr         # grammr's generated parsers
-cargo run -p grammr-compiler --example check -- FILE.grammr...   # what grammr makes of a grammar
+cargo run -p grammr-compiler -- FILE.grammr...           # the command-line tool: FILE.rs beside each grammar
+cargo run -p grammr-compiler -- --check FILE.grammr...   # what grammr makes of a grammar, generating nothing
 cargo run -p grammr-compiler --example bootstrap        # make the checked-in parser again (seldom needed)
 ```
 
