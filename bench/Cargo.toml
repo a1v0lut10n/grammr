@@ -1,0 +1,20 @@
+[package]
+name = "grammr-bench"
+description = "Benchmark harness for grammr: generated parsers against a rustemo baseline and hand-written format parsers."
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+# The rustemo baseline: colap 0.5.0 is built on rustemo 0.9.1. Pinned, so
+# the baseline does not move when colap changes its parser.
+colap = { version = "=0.5.0", default-features = false }
+serde_json = "1"
+# Deprecated upstream, and still the YAML parser the reference comparison
+# used; kept for comparability.
+serde_yaml = "0.9"
+toml = "1"

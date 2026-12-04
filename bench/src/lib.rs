@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Benchmark harness for grammr.
+//!
+//! One generated ledger, written in several formats, read by several
+//! parsers. The anchor comparison is cola read by colap (a parser generated
+//! by rustemo, the baseline grammr starts from) against JSON, YAML and TOML
+//! read by the standard Rust parsers for those formats.
+//!
+//! - [`ledger`] generates the data and writes it in each format;
+//! - [`parsers`] holds one timed, verified reader per parser;
+//! - [`runner`] runs them and reports.
+
+#![forbid(unsafe_code)]
+
+pub mod ledger;
+pub mod parsers;
+pub mod runner;
