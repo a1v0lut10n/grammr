@@ -258,6 +258,17 @@ fn main() {
     }
     println!("{:?}", ambiguous::ast::build(&mut forest, input, 2));
     println!("{:?}", ambiguous::ast::parse("7"));
+    // Built while parsing: the first tree, the trees, one tree.
+    let first = ambiguous::ast::parse(input).ok();
+    println!("{}", first == ambiguous::ast::build(&mut forest, input, 0));
+    match ambiguous::parse_with(input, &mut ambiguous::ast::Builder) {
+        Ok(ambiguous::Parsed::Many(mut trees)) => println!("many {}", trees.solutions()),
+        _ => println!("not many"),
+    }
+    match ambiguous::parse_with("7! + 1", &mut ()) {
+        Ok(ambiguous::Parsed::One(())) => println!("one"),
+        _ => println!("not one"),
+    }
     let error = ambiguous::recognize("1 + * 2").unwrap_err();
     println!("{} {:?}", error.at, ambiguous::expected(&error));
 }
@@ -302,6 +313,9 @@ Some(Mul { span: Span { start: 0, end: 10 }, e_1: Add { span: Span { start: 0, e
 Some(Add { span: Span { start: 0, end: 10 }, e_1: C3 { span: Span { start: 0, end: 2 }, num: "1", bang: false }, e_2: Mul { span: Span { start: 4, end: 10 }, e_1: C3 { span: Span { start: 4, end: 6 }, num: "2", bang: true }, e_2: C3 { span: Span { start: 9, end: 10 }, num: "3", bang: false } } })
 None
 Ok(C3 { span: Span { start: 0, end: 1 }, num: "7", bang: false })
+true
+many 2
+one
 4 ["Num"]
 "###;
     assert_eq!(String::from_utf8_lossy(&ran.stdout), expected);

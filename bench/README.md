@@ -67,7 +67,8 @@ the ledger's claims, fields and sum of weights, as the baselines' ASTs
 must.
 
 The same two grammars are also generated as GLR parsers and run for
-their forest and for the AST of its one tree. Neither grammar has a
+their forest and for their AST, which a GLR parser builds while it
+parses where the input can be read in one way. Neither grammar has a
 conflict, so the GLR driver has one head throughout and these rows say
 what it costs where the LR driver would do; a forest must hold exactly one tree, and on small
 ledgers the AST must equal the LR parser's.

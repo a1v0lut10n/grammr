@@ -7,7 +7,9 @@
 //! the input for every production. On grammars that are not ambiguous
 //! the one tree must be the LR driver's.
 
-use grammr::parser::{ParseError, Tree};
+use grammr::glr::Parsed;
+use grammr::lexer::Token;
+use grammr::parser::{Actions, ParseError, Tree, TreeBuilder};
 use grammr_compiler::generate::Parser;
 use grammr_compiler::grammar::{Grammar, Symbol};
 use grammr_compiler::lexer::Recognizer;
@@ -24,7 +26,15 @@ fn glr(text: &str) -> (Grammar, Parser) {
 fn trees(grammar: &Grammar, parser: &Parser, input: &str) -> Result<Vec<String>, ParseError> {
     let modes = parser.modes();
     let tables = parser.glr_tables(&modes).expect("a GLR parser");
-    let mut forest = grammr::glr::parse(&tables, input)?;
+    let mut forest = match grammr::glr::parse(&tables, input) {
+        Ok(forest) => forest,
+        Err(error) => {
+            let mut actions = Shown { grammar, input };
+            let direct = grammr::glr::parse_with(&tables, input, &mut actions);
+            assert_eq!(direct.err(), Some(error), "`{input}`");
+            return Err(error);
+        }
+    };
     let solutions = forest.solutions();
     assert!(solutions < 100_000, "{solutions} trees for `{input}`");
     assert_eq!(solutions > 1, forest.ambiguities() > 0, "`{input}`");
@@ -35,7 +45,67 @@ fn trees(grammar: &Grammar, parser: &Parser, input: &str) -> Result<Vec<String>,
     }
     assert!(forest.tree(&tables, input, solutions).is_none());
     shown.sort();
+    // The same trees when actions are called while parsing.
+    let mut actions = Shown { grammar, input };
+    let direct = match grammr::glr::parse_with(&tables, input, &mut actions) {
+        Ok(Parsed::One(tree)) => vec![tree],
+        Ok(Parsed::Many(mut trees)) => {
+            assert_eq!(trees.solutions(), solutions, "`{input}`");
+            assert_eq!(trees.ambiguities(), forest.ambiguities(), "`{input}`");
+            assert!(
+                trees
+                    .build(&tables, input, solutions, &mut actions)
+                    .is_none()
+            );
+            let tree = |index| trees.build(&tables, input, index, &mut actions);
+            (0..solutions).map(tree).collect::<Option<_>>().unwrap()
+        }
+        Err(error) => panic!("`{input}` with actions: {error:?}"),
+    };
+    let mut direct: Vec<String> = direct.into_iter().map(|tree| tree.0).collect();
+    direct.sort();
+    assert_eq!(direct, shown, "`{input}`");
     Ok(shown)
+}
+
+/// Builds what [`show`] makes of a tree, and checks the span of each
+/// node against the text of its tokens.
+struct Shown<'g, 'i> {
+    grammar: &'g Grammar,
+    input: &'i str,
+}
+
+/// A tree as text, and the text of its tokens.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ShownTree(String, String);
+
+impl<'i> Actions<'i> for Shown<'_, 'i> {
+    type Value = ShownTree;
+
+    fn token(&mut self, token: Token, text: &'i str) -> ShownTree {
+        assert_eq!(&self.input[token.start as usize..token.end as usize], text);
+        ShownTree(text.to_string(), text.to_string())
+    }
+
+    fn reduce(
+        &mut self,
+        production: u16,
+        start: u32,
+        end: u32,
+        c: std::vec::Drain<'_, ShownTree>,
+    ) -> ShownTree {
+        let production = &self.grammar.productions[production as usize];
+        let (shown, texts): (Vec<String>, Vec<String>) = c.map(|t| (t.0, t.1)).unzip();
+        assert_eq!(shown.len(), production.rhs.len());
+        let name = &self.grammar.nonterminals[production.nonterminal].name;
+        // Layout aside, the span is what the tokens are.
+        let text = texts.concat();
+        let spanned = self.input[start as usize..end as usize].split_whitespace();
+        let spanned: String = spanned.collect();
+        let tokens: String = text.split_whitespace().collect();
+        assert_eq!(spanned, tokens, "{name} at {start}..{end}");
+        ShownTree(format!("{name}({})", shown.join(" ")), text)
+    }
 }
 
 fn show(grammar: &Grammar, tree: &Tree, input: &str) -> String {
@@ -366,6 +436,12 @@ fn on_an_lr_grammar_the_tree_is_the_lr_drivers() {
             show(&grammar, &expected, &input)
         );
         assert_eq!(found, expected, "{input}");
+        // And with the actions called while parsing: spans included.
+        let mut builder = TreeBuilder::default();
+        let Ok(Parsed::One(root)) = grammr::glr::parse_with(&tables, &input, &mut builder) else {
+            panic!("one tree for {input}");
+        };
+        assert_eq!(builder.finish(root), expected, "{input}");
     }
 }
 
@@ -415,4 +491,25 @@ fn one_head_in_between_ambiguities() {
     assert_eq!(forest.ambiguities(), 12);
     let error = grammr::glr::parse(&tables, "c;bn+n+n;c;bn+n+nc;").unwrap_err();
     assert_eq!(error.at, 17);
+}
+
+/// Actions called while parsing, on an input that needs the graph in
+/// many places and has one tree: values go into the forest as leaves
+/// and come out of it again, many times over.
+#[test]
+fn values_go_through_the_graph_and_back() {
+    let (grammar, parser) = glr(
+        "S: Stmt+;\nStmt: 'b' P ';' | 'c' ';';\nP: 'n' P 'n' | 'n';\n\
+         terminals B: 'b'; C: 'c'; N: 'n'; Semi: ';';",
+    );
+    let input = "c; b nnn; c; c; b n; b nnnnnnn; c; ".repeat(40);
+    let found = trees(&grammar, &parser, &input).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].matches("Stmt(").count(), 7 * 40);
+    assert!(trees(&grammar, &parser, "c; b nnn; c; b nn; c;").is_err());
+    // And one with several: every tree is built from the same values.
+    let (grammar, parser) = glr("S: Stmt+;\nStmt: 'b' E ';' | 'c' ';';\nE: E '+' E | 'n';\n\
+         terminals B: 'b'; C: 'c'; N: 'n'; Plus: '+'; Semi: ';';");
+    let input = "c; b n+n+n; c; b n; b n+n+n+n; c;";
+    assert_eq!(trees(&grammar, &parser, input).unwrap().len(), 10);
 }

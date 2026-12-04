@@ -745,7 +745,7 @@ impl Ast {
 
         out.push_str(
             "\n    /// A value on the parser's stack: one variant per type.\n    \
-             #[doc(hidden)]\n    pub enum Slot<'i> {\n        Nothing(()),\n        Text(&'i str),\n",
+             #[doc(hidden)]\n    #[derive(Clone)]\n    pub enum Slot<'i> {\n        Nothing(()),\n        Text(&'i str),\n",
         );
         for (at, ty) in slots.iter().enumerate() {
             let _ = writeln!(out, "        V{at}({}),", self.ty(ty, false));
@@ -784,8 +784,14 @@ impl Ast {
             let _ = writeln!(
                 out,
                 "    pub fn parse{generics}(input: {input}) -> Result<{root}, super::runtime::parser::ParseError> {{\n        \
-                 let mut forest = super::parse_forest(input)?;\n        \
-                 Ok(build(&mut forest, input, 0).expect(\"a forest has a tree\"))\n    }}\n\n    \
+                 // Built while parsing; by way of a forest only where\n        \
+                 // the input can be read in more than one way.\n        \
+                 let first = match super::parse_with(input, &mut Builder)? {{\n            \
+                 super::Parsed::One(value) => Some(value),\n            \
+                 super::Parsed::Many(mut trees) => super::build_from(&mut trees, input, 0, &mut Builder),\n        \
+                 }};\n        \
+                 match first {{\n            \
+                 Some(Slot::{root_slot}(value)) => Ok(value),\n            _ => unreachable!(),\n        }}\n    }}\n\n    \
                  /// The syntax tree numbered `index` of a forest (from 0, below\n    \
                  /// `Forest::solutions`). `None` if there is no such tree.\n    \
                  pub fn build{generics}(\n        forest: &mut super::Forest,\n        input: {input},\n        \
