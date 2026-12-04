@@ -87,5 +87,13 @@ fn check(text: &str, verbose: bool) -> Result<String, String> {
         }
         Err(error) => report.push_str(&format!("; no table: {error}")),
     }
+    // What a GLR parser's right-nulled table leaves to the driver.
+    if let Ok(parser) = grammr_compiler::generate::Parser::glr(&grammar) {
+        let glr = parser.glr.as_ref().expect("a GLR parser");
+        report.push_str(&format!(
+            "; GLR: {} entries of several actions",
+            glr.conflicts
+        ));
+    }
     Ok(report)
 }

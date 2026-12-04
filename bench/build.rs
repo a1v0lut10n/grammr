@@ -29,11 +29,16 @@ fn grammr_lexer(grammar: &Path, out: &Path) {
 }
 
 /// Generate a grammr parser for the grammar: one self-contained source
-/// file, tables and runtime.
-fn grammr_parser(grammar: &Path, out: &Path) {
+/// file, tables and runtime. With `glr`, a GLR parser: the grammars
+/// here have no conflicts, so it says what the GLR driver costs where
+/// the LR driver would do.
+fn grammr_parser(grammar: &Path, out: &Path, glr: bool) {
     let text = std::fs::read_to_string(grammar).expect("readable grammar");
-    let source = grammr_compiler::generate::generate(&text)
-        .unwrap_or_else(|e| panic!("{}: {e}", grammar.display()));
+    let generate = match glr {
+        true => grammr_compiler::generate::generate_glr,
+        false => grammr_compiler::generate::generate,
+    };
+    let source = generate(&text).unwrap_or_else(|e| panic!("{}: {e}", grammar.display()));
     std::fs::write(out, source).expect("writable OUT_DIR");
 }
 
@@ -63,14 +68,18 @@ fn main() {
         &root.join("src/rustemo_json/json.rustemo"),
         &out.join("grammr_json_lexer.rs"),
     );
-    grammr_parser(
-        &root.join("src/rustemo_cola/cola_layout.rustemo"),
-        &out.join("grammr_cola_parser.rs"),
-    );
-    grammr_parser(
-        &root.join("src/rustemo_json/json.rustemo"),
-        &out.join("grammr_json_parser.rs"),
-    );
+    for (glr, suffix) in [(false, "parser"), (true, "glr")] {
+        grammr_parser(
+            &root.join("src/rustemo_cola/cola_layout.rustemo"),
+            &out.join(format!("grammr_cola_{suffix}.rs")),
+            glr,
+        );
+        grammr_parser(
+            &root.join("src/rustemo_json/json.rustemo"),
+            &out.join(format!("grammr_json_{suffix}.rs")),
+            glr,
+        );
+    }
     for (settings, grammar) in jobs {
         println!("cargo:rerun-if-changed={grammar}");
         if let Err(e) = settings.process_grammar(&root.join(grammar)) {

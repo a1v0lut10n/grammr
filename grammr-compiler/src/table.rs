@@ -52,6 +52,27 @@ pub struct Options {
     /// On a reduce/reduce conflict priorities do not decide, drop the
     /// empty reductions. On by default; a GLR table would keep them.
     pub prefer_non_empty_reductions: bool,
+    /// Right-nulled reductions, for GLR (RNGLR, Scott and Johnstone
+    /// 2006): an item reduces as soon as what is left after the dot can
+    /// derive nothing, by the symbols before the dot. A table with them
+    /// has conflicts wherever a production ends in something nullable,
+    /// so an LR driver cannot run it.
+    pub right_nulled: bool,
+}
+
+impl Options {
+    /// For a GLR parser: right-nulled reductions, and no preference
+    /// where priority and associativity do not decide, since the
+    /// parser follows every action. rustemo's GLR settings.
+    pub fn glr() -> Self {
+        Options {
+            merge: Merge::Pager,
+            prefer_shifts: false,
+            prefer_shifts_over_empty: false,
+            prefer_non_empty_reductions: false,
+            right_nulled: true,
+        }
+    }
 }
 
 impl Default for Options {
@@ -61,6 +82,7 @@ impl Default for Options {
             prefer_shifts: false,
             prefer_shifts_over_empty: true,
             prefer_non_empty_reductions: true,
+            right_nulled: false,
         }
     }
 }
@@ -71,6 +93,12 @@ pub enum Action {
     Shift(usize),
     /// Reduce by the production, an index into [`Grammar::productions`].
     Reduce(usize),
+    /// Reduce by the production with only its first `length` symbols on
+    /// the stack: the rest derive nothing. In right-nulled tables only.
+    ReduceNulled {
+        production: usize,
+        length: usize,
+    },
     Accept,
 }
 
@@ -385,20 +413,37 @@ impl Table {
                 }
             }
             for (&(production, dot), lookaheads) in &closure {
-                if dot < builder.rhs(production).len() {
-                    continue;
-                }
+                let rhs = builder.rhs(production);
+                let complete = dot == rhs.len();
                 if production == builder.augmented {
-                    actions[builder.end].push(Action::Accept);
+                    // Accepting is never right-nulled: a start rule
+                    // that derives nothing is reduced first.
+                    if complete {
+                        actions[builder.end].push(Action::Accept);
+                    }
                     continue;
                 }
+                let nulled = |symbol: &Symbol| match *symbol {
+                    Symbol::NonTerminal(n) => builder.nullable[n],
+                    Symbol::Terminal(_) => false,
+                };
+                let new = if complete {
+                    Action::Reduce(production)
+                } else if options.right_nulled && rhs[dot..].iter().all(nulled) {
+                    Action::ReduceNulled {
+                        production,
+                        length: dot,
+                    }
+                } else {
+                    continue;
+                };
                 for &terminal in lookaheads {
                     let priority = shift_priority.get(&terminal).copied();
                     reduce(
                         grammar,
                         options,
                         &mut actions[terminal],
-                        production,
+                        (new, production),
                         terminal,
                         priority,
                     );
@@ -446,6 +491,10 @@ impl Table {
             out.push_str(&match *action {
                 Action::Shift(state) => format!(" shift to {state};"),
                 Action::Reduce(p) => format!(" reduce `{}`;", grammar.production_text(p)),
+                Action::ReduceNulled { production, length } => format!(
+                    " reduce `{}` after {length};",
+                    grammar.production_text(production)
+                ),
                 Action::Accept => " accept;".to_string(),
             });
         }
@@ -526,11 +575,14 @@ fn reduce(
     grammar: &Grammar,
     options: &Options,
     actions: &mut Vec<Action>,
-    production: usize,
+    (new, production): (Action, usize),
     terminal: usize,
     shift_priority: Option<u32>,
 ) {
-    let new = Action::Reduce(production);
+    let reduction = |a: &Action| match *a {
+        Action::Reduce(production) | Action::ReduceNulled { production, .. } => Some(production),
+        _ => Option::None,
+    };
     if actions.is_empty() {
         actions.push(new);
         return;
@@ -579,17 +631,14 @@ fn reduce(
     }
     let others: Vec<u32> = actions
         .iter()
-        .filter_map(|a| match a {
-            Action::Reduce(other) => Some(grammar.productions[*other].priority),
-            _ => Option::None,
-        })
+        .filter_map(|a| reduction(a).map(|other| grammar.productions[other].priority))
         .collect();
     if others.is_empty() {
         actions.push(new);
     } else if others.iter().all(|&other| p.priority < other) {
         // Below every reduction that is there: dropped.
     } else if others.iter().all(|&other| p.priority > other) {
-        actions.retain(|a| !matches!(a, Action::Reduce(_)));
+        actions.retain(|a| reduction(a).is_none());
         actions.push(new);
     } else if options.prefer_non_empty_reductions {
         actions.retain(

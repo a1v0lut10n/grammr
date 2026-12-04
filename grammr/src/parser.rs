@@ -241,6 +241,14 @@ pub struct TreeBuilder {
     tree: Tree,
 }
 
+impl TreeBuilder {
+    /// The tree built, given the value of its root.
+    pub fn finish(mut self, root: u32) -> Tree {
+        self.tree.root = root;
+        self.tree
+    }
+}
+
 impl<'i> Actions<'i> for TreeBuilder {
     type Value = u32;
 
@@ -283,6 +291,5 @@ impl<'i> Actions<'i> for TreeBuilder {
 pub fn parse_tree<E: Entry>(tables: &Tables<'_, E>, input: &str) -> Result<Tree, ParseError> {
     let mut builder = TreeBuilder::default();
     let root = parse(tables, input, &mut builder)?;
-    builder.tree.root = root;
-    Ok(builder.tree)
+    Ok(builder.finish(root))
 }

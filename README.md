@@ -9,8 +9,10 @@ code and the runtime underneath it, which are designed for parsing speed.
 language) and generates an LR parser for it as one self-contained Rust
 source file, with no run-time dependency. The parser builds a typed
 AST inferred from the grammar (text borrowed from the input), a concrete
-syntax tree, or whatever the client's own actions build; GLR is not
-there yet. The grammar reader runs on a rustemo-generated parser as
+syntax tree, or whatever the client's own actions build. For a grammar
+an LR table has conflicts on, ambiguous or not, it generates a GLR
+parser (RNGLR), which returns the forest of the input's trees; the GLR
+driver is not yet fast where the grammar is deterministic. The grammar reader runs on a rustemo-generated parser as
 a bootstrap, to be replaced by one grammr generates itself. The
 repository also holds the analyses and the
 [design](docs/design/2026-12-04-lexer-and-runtime-contract.md) the work

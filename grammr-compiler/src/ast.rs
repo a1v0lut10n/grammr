@@ -567,7 +567,7 @@ impl Ast {
     /// The module `ast` of a generated parser: the types, the actions
     /// that build them, and `parse`. It refers to the parser's
     /// `runtime` and `TABLES` through `super`.
-    pub fn emit(&self, grammar: &Grammar) -> String {
+    pub fn emit(&self, grammar: &Grammar, glr: bool) -> String {
         let mut slots: Vec<Ty> = Vec::new();
         let mut slot = |ty: &Ty| -> String {
             match ty {
@@ -779,14 +779,28 @@ impl Ast {
             true => ("<'i>", "&'i str"),
             false => ("", "&str"),
         };
-        let _ = writeln!(
-            out,
-            "    pub fn parse{generics}(input: {input}) -> Result<{}, super::runtime::parser::ParseError> {{\n        \
-             match super::runtime::parser::parse(&super::TABLES, input, &mut Builder)? {{\n            \
-             Slot::{}(value) => Ok(value),\n            _ => unreachable!(),\n        }}\n    }}\n}}",
-            self.ty(&self.root, false),
-            root_slot,
-        );
+        let root = self.ty(&self.root, false);
+        if glr {
+            let _ = writeln!(
+                out,
+                "    pub fn parse{generics}(input: {input}) -> Result<{root}, super::runtime::parser::ParseError> {{\n        \
+                 let mut forest = super::parse_forest(input)?;\n        \
+                 Ok(build(&mut forest, input, 0).expect(\"a forest has a tree\"))\n    }}\n\n    \
+                 /// The syntax tree numbered `index` of a forest (from 0, below\n    \
+                 /// `Forest::solutions`). `None` if there is no such tree.\n    \
+                 pub fn build{generics}(\n        forest: &mut super::Forest,\n        input: {input},\n        \
+                 index: usize,\n    ) -> Option<{root}> {{\n        \
+                 match super::build(forest, input, index, &mut Builder)? {{\n            \
+                 Slot::{root_slot}(value) => Some(value),\n            _ => unreachable!(),\n        }}\n    }}\n}}",
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "    pub fn parse{generics}(input: {input}) -> Result<{root}, super::runtime::parser::ParseError> {{\n        \
+                 match super::runtime::parser::parse(&super::TABLES, input, &mut Builder)? {{\n            \
+                 Slot::{root_slot}(value) => Ok(value),\n            _ => unreachable!(),\n        }}\n    }}\n}}",
+            );
+        }
         out
     }
 
