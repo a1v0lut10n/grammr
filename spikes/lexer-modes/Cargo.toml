@@ -1,0 +1,16 @@
+[package]
+name = "lexer-modes-spike"
+description = "Spike (GRM-0005): can one automaton per lexer mode reproduce rustemo's token selection, lazy quantifiers included?"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[dependencies]
+regex = "1"
+regex-automata = "0.4"
+regex-syntax = "0.8"
+grammr-bench = { path = "../../bench" }
+
+[profile.release]
+debug = false
