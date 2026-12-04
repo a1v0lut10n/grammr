@@ -12,4 +12,5 @@
 pub mod grammar;
 mod lang;
 pub mod lexer;
+pub mod modes;
 pub mod table;

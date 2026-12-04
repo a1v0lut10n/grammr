@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Read grammar files and report what grammr makes of each: the size of
-//! the grammar, of the lexer mode built from its terminals, and of its LR
-//! table.
+//! the grammar, of the lexer mode built from all its terminals, of its LR
+//! table, and of the lexer modes of the table's states. With
+//! `--instabilities`, also which tokens must be lexed again and why.
 //!
-//! `cargo run -p grammr-compiler --example check -- FILE.rustemo...`
+//! `cargo run -p grammr-compiler --example check -- [--instabilities] FILE.rustemo...`
 
 use grammr_compiler::grammar::Grammar;
 use grammr_compiler::lexer::ModeTables;
+use grammr_compiler::modes::Lexer;
 use grammr_compiler::table::{Options, Table};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let mut failed = false;
-    for path in std::env::args().skip(1) {
+    let verbose = std::env::args().any(|a| a == "--instabilities");
+    for path in std::env::args().skip(1).filter(|a| a != "--instabilities") {
         let report = std::fs::read_to_string(&path)
             .map_err(|e| e.to_string())
-            .and_then(|text| check(&text));
+            .and_then(|text| check(&text, verbose));
         match report {
             Ok(report) => println!("{path}: {report}"),
             Err(message) => {
@@ -32,7 +35,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn check(text: &str) -> Result<String, String> {
+fn check(text: &str, verbose: bool) -> Result<String, String> {
     let grammar = Grammar::parse(text).map_err(|e| e.to_string())?;
     let rules = grammar.nonterminals.len();
     let mut report = format!(
@@ -54,11 +57,37 @@ fn check(text: &str) -> Result<String, String> {
         Err(message) => report.push_str(&format!("; no lexer: {message}")),
     }
     match Table::build(&grammar, &Options::default()) {
-        Ok(table) => report.push_str(&format!(
-            "; table: {} states, {} conflicts",
-            table.states.len(),
-            table.conflicts().len()
-        )),
+        Ok(table) => {
+            report.push_str(&format!(
+                "; table: {} states, {} conflicts",
+                table.states.len(),
+                table.conflicts().len()
+            ));
+            match Lexer::build(&grammar, &table) {
+                Ok(lexer) => {
+                    let bytes: usize = lexer
+                        .modes
+                        .iter()
+                        .map(|m| m.tables.transitions.len() * 2)
+                        .sum();
+                    report.push_str(&format!(
+                        "; modes: {}, {bytes} bytes, relex after {} of {} reducing entries",
+                        lexer.modes.len(),
+                        lexer.relexed_entries(),
+                        lexer.reductions,
+                    ));
+                    if verbose {
+                        for instability in &lexer.instabilities {
+                            report.push_str(&format!(
+                                "\n    {}",
+                                lexer.describe(&grammar, instability)
+                            ));
+                        }
+                    }
+                }
+                Err(error) => report.push_str(&format!("; no modes: {error}")),
+            }
+        }
         Err(error) => report.push_str(&format!("; no table: {error}")),
     }
     Ok(report)

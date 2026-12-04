@@ -160,3 +160,39 @@ fn grammr_tables_accept_the_ledgers() {
         );
     }
 }
+
+/// The same with the lexer the parser will have: a mode per parser
+/// state, each token lexed in the mode of the state that needs it and
+/// kept across reductions. The recognizer lexes every kept token again
+/// to check that keeping it was right, and counts the tokens.
+#[test]
+fn grammr_modes_and_tables_accept_the_ledgers() {
+    use grammr_bench::ledger::{self, Format};
+    use grammr_bench::lexers::{cola_tokens, json_tokens};
+    use grammr_compiler::grammar::Grammar;
+    use grammr_compiler::modes::{Lexer, Recognized};
+    use grammr_compiler::table::{Options, Table};
+
+    /// How many tokens a ledger of a given size holds.
+    type Expected = fn(usize) -> usize;
+    let cases: [(Format, &str, Expected); 2] = [
+        (
+            Format::Cola,
+            "src/rustemo_cola/cola_layout.rustemo",
+            cola_tokens,
+        ),
+        (Format::Json, "src/rustemo_json/json.rustemo", json_tokens),
+    ];
+    for (format, path, tokens) in cases {
+        let path = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
+        let grammar = Grammar::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let table = Table::build(&grammar, &Options::default()).unwrap();
+        let lexer = Lexer::build(&grammar, &table).unwrap();
+        let recognized = lexer.recognize(&grammar, &table, &ledger::write(format, 250));
+        let expected = Recognized {
+            tokens: tokens(250),
+            relexed: 0,
+        };
+        assert_eq!(recognized, Ok(expected), "{}", format.name());
+    }
+}

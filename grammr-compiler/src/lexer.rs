@@ -136,9 +136,11 @@ struct Component {
     dfa: dense::DFA<Vec<u32>>,
     /// Higher wins; see the module documentation.
     rank: u32,
+    /// What the accept tables say when it wins: its kind, plus one.
+    accept: u16,
 }
 
-fn component(name: &str, pattern: &str, rank: u32) -> Result<Component, LexerError> {
+fn component(name: &str, pattern: &str, rank: u32, kind: u16) -> Result<Component, LexerError> {
     let error = |message: String| LexerError::Pattern {
         terminal: name.into(),
         message,
@@ -164,6 +166,7 @@ fn component(name: &str, pattern: &str, rank: u32) -> Result<Component, LexerErr
         name: name.into(),
         dfa,
         rank,
+        accept: kind + 1,
     })
 }
 
@@ -192,20 +195,40 @@ impl ModeTables {
         if spec.terminals.len() + spec.layout.len() >= u16::MAX as usize {
             return Err(LexerError::TooManyTerminals);
         }
+        let terminals: Vec<(u16, &Terminal)> = (0..).zip(&spec.terminals).collect();
+        let names = spec.terminals.iter().map(|t| t.name.clone()).collect();
+        ModeTables::build_with_kinds(&terminals, &spec.layout, spec.terminals.len() as u16, names)
+    }
+
+    /// Build the automaton of a mode whose terminals have the kinds
+    /// given: a mode of some of a grammar's terminals, each keeping the
+    /// kind it has in the grammar. Layout patterns get the kinds from
+    /// `first_layout_kind` up; `kind_names` are the names of all kinds
+    /// below it. The terminals' order breaks ties, as in [`ModeSpec`].
+    pub fn build_with_kinds(
+        terminals: &[(u16, &Terminal)],
+        layout: &[String],
+        first_layout_kind: u16,
+        kind_names: Vec<String>,
+    ) -> Result<ModeTables, LexerError> {
+        if first_layout_kind as usize + layout.len() >= u16::MAX as usize {
+            return Err(LexerError::TooManyTerminals);
+        }
         // Ranks: layout is 0; a terminal's is its priority, doubled, plus
         // one for a string terminal, plus one so that it is above layout.
         let mut components = Vec::new();
-        for t in &spec.terminals {
+        for &(kind, t) in terminals {
             let (pattern, literal) = match &t.recognizer {
                 Recognizer::Literal(text) => (regex_syntax::escape(text), 1),
                 Recognizer::Regex(pattern) => (pattern.clone(), 0),
             };
-            components.push(component(&t.name, &pattern, t.priority * 2 + literal + 1)?);
+            let rank = t.priority * 2 + literal + 1;
+            components.push(component(&t.name, &pattern, rank, kind)?);
         }
-        for (i, pattern) in spec.layout.iter().enumerate() {
-            components.push(component(&format!("layout {i}"), pattern, 0)?);
+        for (i, pattern) in layout.iter().enumerate() {
+            let kind = first_layout_kind + i as u16;
+            components.push(component(&format!("layout {i}"), pattern, 0, kind)?);
         }
-        let first_layout_kind = spec.terminals.len() as u16;
 
         // A product state: where each component's automaton is, and the
         // highest rank that has matched so far. A component that can no
@@ -227,7 +250,7 @@ impl ModeTables {
             (0..tuple.len())
                 .filter(|&i| components[i].dfa.is_match_state(tuple[i]))
                 .max_by_key(|&i| (components[i].rank, std::cmp::Reverse(i)))
-                .map(|i| (components[i].rank, i as u16 + 1))
+                .map(|i| (components[i].rank, components[i].accept))
         };
         // Normalise a tuple reached with `seen` as the best rank so far:
         // its accept entry, and its key.
@@ -328,7 +351,7 @@ impl ModeTables {
             accept,
             accept_at_end,
             first_layout_kind,
-            kind_names: spec.terminals.iter().map(|t| t.name.clone()).collect(),
+            kind_names,
         })
     }
 
