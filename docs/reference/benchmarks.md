@@ -104,6 +104,42 @@ per-token cost (the 17 times) is the larger prize behind it. It also says
 position tracking should be cheap enough to leave on: colap's users want
 spans and pay a tenth of their parse time for them today.
 
+## grammr's typed ASTs (2026-12-04)
+
+`grammr-bench --grammr`, harness at GRM-0012, same machine and
+settings, 10,000 claims, best of 25, two runs within 1%. The main table
+was run in the same session (best of 15) for the baselines.
+
+| Ledger | Parser | Builds | Best ms | MB/s | ns/token |
+|---|---|---|---|---|---|
+| cola | grammr (generated) | nothing | 20.4 | 252 | 28.3 |
+| cola | grammr (generated) | syntax tree | 22.9 | 225 | 31.8 |
+| cola | grammr (generated) | AST | 26.2 | 196 | 36.4 |
+| cola | colap 0.5.0 (rustemo 0.9.1) | AST | 453.5 | 11.3 | |
+| JSON | grammr (generated) | nothing | 15.0 | 234 | 19.8 |
+| JSON | grammr (generated) | syntax tree | 17.1 | 206 | 22.5 |
+| JSON | grammr (generated) | AST | 19.0 | 185 | 25.1 |
+| JSON | rustemo 0.9.1 (JSON example) | AST | 159.1 | 22.1 | |
+| JSON | serde_json | Value tree | 8.5 | 416 | |
+
+What it says:
+
+- **The acceptance targets of the lexer and runtime design are met.**
+  cola AST 26.2 ms against at most 74 ms; JSON AST 19.0 ms against at
+  most 26 ms. Against rustemo on the same grammars: 17 times faster for
+  cola, 8 times for JSON.
+- **The ASTs are not the same thing.** grammr's holds `&str` slices of
+  the input, rustemo's default actions an owned `String` per token with
+  content. The design decided on borrowed text, so this is what a
+  grammr user gets by default; what copying every string would add was
+  not measured. Both ASTs are read back and checked against the ledger.
+- **An AST costs 6 ms over recognising for cola, 4 ms for JSON**: 8 and
+  5 ns per token, for a `Vec` per list, a struct per field or member,
+  and the moves through the value stack.
+- serde_json is 2.2 times faster than grammr's JSON AST. It builds a
+  different tree (keys in a map, strings unescaped and owned, numbers
+  parsed).
+
 ## grammr's generated parsers, tables as row offsets (2026-12-04)
 
 `grammr-bench --grammr` and `--lexers`, harness at GRM-0011, same

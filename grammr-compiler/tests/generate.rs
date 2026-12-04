@@ -13,6 +13,17 @@ use std::process::Command;
 const CALC: &str = "E: E '+' E {1, left} | E '*' E {2, left} | '(' E ')' | Num | EMPTY {Nothing};\n\
                     terminals Plus: '+'; Times: '*'; Open: '('; Close: ')'; Num: /\\d+/;";
 
+/// Every shape the notation gives a typed tree: repetitions with and
+/// without separator, options of something and of nothing, a group, a
+/// named and a `?=` element, an enum that holds itself.
+const NOTATION: &str = "Doc: Item* tail=End?;\n\
+     Item: 'let' name=Name mutable?=Mut? '=' Expr ';' {Let}\n\
+     \x20   | 'do' Name+[Comma] (As Name)? ';' {Do};\n\
+     Expr: Expr '+' Expr {Add, 1, left} | '(' Expr ')' | Name | Num;\n\
+     terminals Let: 'let'; Mut: 'mut'; Do: 'do'; As: 'as'; End: 'end'; Eq: '=';\n\
+     Semi: ';'; Comma: ','; Plus: '+'; Open: '('; Close: ')';\n\
+     Name: /[a-z]+/; Num: /\\d+/;";
+
 fn parser(text: &str) -> Parser {
     let grammar = Grammar::parse(text).unwrap_or_else(|e| panic!("{e}"));
     Parser::new(&grammar, &Options::default()).unwrap_or_else(|e| panic!("{e}"))
@@ -183,11 +194,13 @@ fn a_generated_parser_compiles_and_runs_on_its_own() {
     let unicode = Parser::new(&Grammar::parse(unicode).unwrap(), &Options::default()).unwrap();
     assert!(unicode.wide());
     std::fs::write(dir.join("unicode.rs"), unicode.emit()).unwrap();
+    std::fs::write(dir.join("notation.rs"), generate(NOTATION).unwrap()).unwrap();
     let main = r##"
 #![forbid(unsafe_code)]
 #![deny(warnings)]
 mod calc;
 mod json;
+mod notation;
 mod unicode;
 
 /// Evaluates while parsing: the values are numbers.
@@ -220,6 +233,14 @@ fn main() {
     println!("{}", json::recognize("[1, 2").is_err());
     let tree = unicode::parse_tree("Тестирање: čokančićem ћу те, é ö.").unwrap();
     println!("{}", tree.nodes.iter().filter(|n| n.is_token).count());
+
+    // The typed trees.
+    println!("{:?}", calc::ast::parse("1 + 2 * 3"));
+    println!("{:?}", calc::ast::parse(""));
+    println!("{:?}", json::ast::parse(r#"{"é": [1, "ö", {}], "n": null}"#));
+    println!("{:?}", notation::ast::parse("let x mut = (a + 1) + b; do f, g as h; do k; end"));
+    println!("{:?}", notation::ast::parse("let y = 2;"));
+    println!("{}", notation::ast::parse("let = 2;").unwrap_err().at);
 }
 "##;
     std::fs::write(dir.join("main.rs"), main).unwrap();
@@ -246,8 +267,17 @@ fn main() {
     let ran = Command::new(dir.join("main"))
         .output()
         .expect("the parser runs");
-    assert_eq!(
-        String::from_utf8_lossy(&ran.stdout),
-        "Ok(17)\n6 true [\"Plus\", \"Times\", \"Close\"]\n15 Value: Object\ntrue\n9\n"
-    );
+    let expected = r###"Ok(17)
+6 true ["Plus", "Times", "Close"]
+15 Value: Object
+true
+9
+Ok(Some(C1 { span: Span { start: 0, end: 9 }, e_1: Some(Num("1")), e_2: Some(C2 { span: Span { start: 4, end: 9 }, e_1: Some(Num("2")), e_2: Some(Num("3")) }) }))
+Ok(None)
+Ok(Object([Member { span: Span { start: 1, end: 20 }, json_string: "\"é\"", value: Array([JsonNumber("1"), JsonString("\"ö\""), Object([])]) }, Member { span: Span { start: 22, end: 31 }, json_string: "\"n\"", value: Null }]))
+Ok(Doc { span: Span { start: 0, end: 48 }, items: [Let { span: Span { start: 0, end: 24 }, name: "x", mutable: true, expr: Add { span: Span { start: 12, end: 23 }, expr_1: C2(Add { span: Span { start: 13, end: 18 }, expr_1: Name("a"), expr_2: Num("1") }), expr_2: Name("b") } }, Do { span: Span { start: 25, end: 38 }, names: ["f", "g"], item_g1: Some("h") }, Do { span: Span { start: 39, end: 44 }, names: ["k"], item_g1: None }], tail: true })
+Ok(Doc { span: Span { start: 0, end: 10 }, items: [Let { span: Span { start: 0, end: 10 }, name: "y", mutable: false, expr: Num("2") }], tail: false })
+4
+"###;
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), expected);
 }

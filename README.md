@@ -7,8 +7,9 @@ code and the runtime underneath it, which are designed for parsing speed.
 
 **Status: early.** grammr reads a grammar (in rustemo's grammar
 language) and generates an LR parser for it as one self-contained Rust
-source file, with no run-time dependency. The parser builds a concrete
-syntax tree or runs the client's own actions; typed ASTs and GLR are not
+source file, with no run-time dependency. The parser builds a typed
+AST inferred from the grammar (text borrowed from the input), a concrete
+syntax tree, or whatever the client's own actions build; GLR is not
 there yet. The grammar reader runs on a rustemo-generated parser as
 a bootstrap, to be replaced by one grammr generates itself. The
 repository also holds the analyses and the

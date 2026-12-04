@@ -197,10 +197,11 @@ fn grammr_modes_and_tables_accept_the_ledgers() {
     }
 }
 
-/// grammr's generated parsers parse the ledgers, and their trees hold
-/// exactly the tokens the ledgers hold. (`run` fails otherwise.)
+/// grammr's generated parsers parse the ledgers; their trees hold
+/// exactly the tokens the ledgers hold, and their typed ASTs the
+/// claims, fields and weights. (`run` fails otherwise.)
 #[test]
 fn grammr_parsers_parse_the_ledgers() {
     let rows = grammr_bench::generated::run(&[1, 250], 1).expect("both ledgers parse");
-    assert_eq!(rows.len(), 8);
+    assert_eq!(rows.len(), 12);
 }
