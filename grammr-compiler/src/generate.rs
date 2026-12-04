@@ -72,7 +72,7 @@ pub enum GenerateError {
     Grammar(GrammarError),
     Table(TableError),
     /// The grammar is not LR(1) as written; each conflict in words.
-    /// (There is no GLR driver yet.)
+    /// [`generate_glr`] takes such a grammar.
     Conflicts(Vec<String>),
     Modes(ModesError),
     /// More states or productions than the tables can number.

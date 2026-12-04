@@ -50,9 +50,8 @@ generator is allowed to be slow. The parsers it emits are not.
 
 Current status: **early, and not yet published.** The **generator**
 (`grammr-compiler/`) and the **runtime** generated parsers embed
-(`grammr/`) are implemented for LR and GLR. Open: a command-line
-tool (the generator is a library, called from a build script),
-imports between grammar files, readings of different lengths of the
+(`grammr/`) are implemented for LR and GLR, with a **command-line
+tool** (`grammr`). Open: imports between grammar files, readings of different lengths of the
 same text in GLR, and the
 [claimr constraints in the grammar notation](docs/incubation/2026-12-03-claimr-constraints-in-grammar-notation.md)
 the name refers to.
@@ -220,8 +219,45 @@ cargo test
 
 ## Usage
 
-The generator is a library. Call it from the `build.rs` of the crate
-that needs the parser:
+### On the command line
+
+```bash
+cargo install --path grammr-compiler   # installs `grammr`
+
+grammr src/calc.grammr                 # writes src/calc.rs beside the grammar
+grammr --glr src/amb.grammr            # a GLR parser, for a grammar with conflicts
+grammr src/                            # every *.grammr file in src/ and below
+grammr -o - src/calc.grammr            # to standard output
+grammr --out-dir generated src/        # the parsers into one directory
+grammr --check src/                    # generate nothing: report on each grammar
+```
+
+The generated file is a module: `mod calc;` and it is in use. It can
+be checked in, and the crate then needs grammr neither to build nor
+to run. A file that grammr did not generate is never overwritten.
+
+`--check` says what grammr makes of a grammar (the sizes of the lexer
+and the table, conflicts, lexer modes):
+
+```text
+calc.grammr: 7 terminals, 1 nonterminals, 6 productions; lexer: 117 states, 78 classes, 18976 bytes; table: 14 states, 0 conflicts; modes: 3, 18770 bytes, relex after 0 of 32 reducing entries; GLR: 0 entries of several actions
+```
+
+Errors are GCC-style, `file:line:column: error: message`, and the
+exit code is 1:
+
+```text
+calc.grammr:2:2: error: syntax error: `;`, expected Terminals, Name, Annotation or end of input
+amb.grammr: error: 1 conflicts:
+  state 4 on Plus: shift to 3; reduce `E: E Plus E`; in [E: E . Plus E] [E: E Plus E .]
+  an LR parser cannot be made of this grammar as it is: resolve the conflicts in it, or generate a GLR parser (--glr)
+```
+
+### From a build script
+
+The generator is also a library. Call it from the `build.rs` of the
+crate that needs the parser, and the parser follows the grammar
+without a step by hand:
 
 ```toml
 [build-dependencies]
@@ -255,7 +291,7 @@ mod calc {
 The crate itself gets no dependency: the generated file holds its
 tables and a copy of the runtime that runs them.
 
-What a generated parser offers:
+### What a generated parser offers
 
 | Function | |
 |---|---|
@@ -269,23 +305,6 @@ A GLR parser has `parse_forest(input)` as well, with
 `forest.solutions()`, `tree(&mut forest, input, index)` and
 `ast::build(&mut forest, input, index)` for one reading of several;
 its `ast::parse` returns the first.
-
-To see what grammr makes of a grammar without generating anything
-(sizes of the lexer and the table, conflicts, lexer modes):
-
-```bash
-cargo run -p grammr-compiler --example check -- path/to/grammar.grammr
-```
-
-```text
-calc.grammr: 7 terminals, 1 nonterminals, 6 productions; lexer: 117 states, 78 classes, 18976 bytes; table: 14 states, 0 conflicts; modes: 3, 18770 bytes, relex after 0 of 32 reducing entries; GLR: 0 entries of several actions
-```
-
-Errors in a grammar are GCC-style, `line:column: message`:
-
-```text
-2:2: syntax error: `;`, expected Terminals, Name, Annotation or end of input
-```
 
 ## Project layout
 
@@ -306,10 +325,11 @@ grammr/
 │   │   ├── modes.rs         # the lexer mode of each parser state
 │   │   ├── ast.rs           # the typed AST and the actions that build it
 │   │   ├── generate.rs      # a parser as one source file
+│   │   ├── main.rs          # the `grammr` command-line tool
 │   │   └── lang/
 │   │       ├── grammr.grammr    # THE grammar of the language (authoritative)
 │   │       └── stage0.rs        # a generated parser of it, checked in
-│   ├── examples/            # check (what grammr makes of a grammar), bootstrap
+│   ├── examples/            # bootstrap (makes stage0.rs again; seldom needed)
 │   └── tests/
 ├── bench/                   # the benchmark harness (see bench/README.md)
 └── docs/                    # documentation workflow (see docs/README.md)
