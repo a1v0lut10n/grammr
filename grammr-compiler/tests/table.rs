@@ -372,7 +372,7 @@ fn json_and_cola() {
 /// 145 less its layout states. No conflicts.
 #[test]
 fn the_grammar_of_the_grammar_language() {
-    let grammar = file("src/lang/grammr.rustemo");
+    let grammar = file("src/lang/grammr.grammr");
     let table = Table::build(&grammar, &Options::default()).unwrap();
     assert_eq!((table.states.len(), table.conflicts().len()), (126, 0));
     // A grammar, as the terminals of the grammar language.

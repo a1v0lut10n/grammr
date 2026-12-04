@@ -5,7 +5,7 @@
 //! table, and of the lexer modes of the table's states. With
 //! `--instabilities`, also which tokens must be lexed again and why.
 //!
-//! `cargo run -p grammr-compiler --example check -- [--instabilities] FILE.rustemo...`
+//! `cargo run -p grammr-compiler --example check -- [--instabilities] FILE.grammr...`
 
 use grammr_compiler::grammar::Grammar;
 use grammr_compiler::lexer::ModeTables;

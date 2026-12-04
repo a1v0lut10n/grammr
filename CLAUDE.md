@@ -13,6 +13,10 @@ may not. Named on the same wavelength as `claimr` (sibling checkout
 `../claimr`), whose constraint solving is being explored as part of the
 grammar notation.
 
+Grammar files have the extension `.grammr` (grammr does not look at
+it; the language is still rustemo's, and the bench grammars keep
+`.rustemo` because rustemo, which reads them too, insists on it).
+
 Cargo workspace:
 
 - `grammr/` — the runtime of generated parsers: the lexer loop
@@ -47,13 +51,19 @@ Cargo workspace:
   their order in the grammar (`Lexer::build_for`): terminals that
   match the same text are one token of a kind of its own, a *tie*,
   and the driver shifts it as each.
-  The grammar text is parsed by **a parser grammr generated itself**
-  (`src/lang/parser.rs`, checked in, from `src/lang/grammr.rustemo`).
-  After changing that grammar, or what the generator emits, make it
-  again with the `bootstrap` example; `tests/bootstrap.rs` fails until
-  the file is what the generator makes. Never edit `parser.rs` by
-  hand. Nothing outside the reader in `src/grammar.rs` may use its
-  types. The language's comments nest, which the lexer skips by
+  The grammar text is parsed by **a parser grammr generates itself,
+  in two stages** (`build.rs`): the build script is the generator's
+  own source files (stage 0), reading `src/lang/grammr.grammr` with
+  the parser checked in (`src/lang/stage0.rs`) and writing the parser
+  the crate is built with to `OUT_DIR`. Changes to the grammar, the
+  generator or the runtime need nothing done by hand. So the
+  generator's source files must compile as modules of the build
+  script too: they refer to each other through `crate::`, and a new
+  one is added to `build.rs` as well as `lib.rs`. Never edit
+  `stage0.rs` by hand; the `bootstrap` example makes it again, which
+  is needed only when the grammar is to use notation it does not
+  read. Nothing outside the reader in `src/grammar.rs` may use the
+  parser's types. The language's comments nest, which the lexer skips by
   counting (`grammr::lexer::Nested`, `Grammar::layout`);
 - `bench/` — the benchmark harness (`grammr-bench`): one generated ledger
   in cola, JSON, YAML and TOML, read by rustemo-generated parsers (colap
@@ -89,8 +99,8 @@ cargo run --release -p grammr-bench       # the benchmark table (see bench/READM
 cargo run --release -p grammr-bench -- --cola-factors   # cola's cost factors on rustemo
 cargo run --release -p grammr-bench -- --lexers         # grammr's generated lexers, tokens only
 cargo run --release -p grammr-bench -- --grammr         # grammr's generated parsers
-cargo run -p grammr-compiler --example check -- FILE.rustemo...   # what grammr makes of a grammar
-cargo run -p grammr-compiler --example bootstrap        # regenerate the parser of the grammar language
+cargo run -p grammr-compiler --example check -- FILE.grammr...   # what grammr makes of a grammar
+cargo run -p grammr-compiler --example bootstrap        # make the checked-in parser again (seldom needed)
 ```
 
 ## Ticket prefix

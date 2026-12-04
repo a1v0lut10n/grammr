@@ -19,6 +19,13 @@ grammr = { path = "../grammr", version = "0.0.0" }
 regex-automata = "0.4"
 regex-syntax = "0.8"
 
+[build-dependencies]
+# The build script is the generator itself, at stage 0: it generates the
+# parser of the grammar language that this crate is built with.
+grammr = { path = "../grammr", version = "0.0.0" }
+regex-automata = "0.4"
+regex-syntax = "0.8"
+
 [dev-dependencies]
 # The reference the generated automata are compared with.
 regex = "1"
