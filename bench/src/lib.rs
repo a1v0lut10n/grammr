@@ -16,3 +16,4 @@
 pub mod ledger;
 pub mod parsers;
 pub mod runner;
+pub mod rustemo_json;

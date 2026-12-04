@@ -7,31 +7,53 @@ travel better than times, and not perfectly.
 ## Baseline before any grammr code (2026-12-04)
 
 Apple M4 Pro, macOS 27.2.1, rustc 1.100.0, release profile, 15 rounds after
-one warm-up, harness at GRM-0001. Two consecutive runs agreed within 2%.
+one warm-up, harness at GRM-0002. A second run of the 10,000-claim rows
+agreed within 3%.
 
 10,000 claims:
 
-| Format | Parser | Builds | Bytes | Best ms | MB/s | µs/claim | × JSON |
+| Format | Parser | Builds | Bytes | Best ms | MB/s | µs/claim | × serde_json |
 |---|---|---|---|---|---|---|---|
-| cola | colap 0.5.0 (rustemo 0.9.1) | AST | 5,140,527 | 456.6 | 11.3 | 45.7 | 51.7 |
-| cola | colap 0.5.0 (rustemo 0.9.1) | AST + model | 5,140,527 | 491.3 | 10.5 | 49.1 | 55.6 |
-| JSON | serde_json | Value tree | 3,520,517 | 8.8 | 398.8 | 0.88 | 1.0 |
-| YAML | serde_yaml 0.9 | Value tree | 4,050,512 | 77.1 | 52.6 | 7.7 | 8.7 |
-| TOML | toml | Table tree | 3,699,394 | 35.2 | 105.1 | 3.5 | 4.0 |
+| cola | colap 0.5.0 (rustemo 0.9.1) | AST | 5,140,527 | 431.1 | 11.9 | 43.1 | 50.5 |
+| cola | colap 0.5.0 (rustemo 0.9.1) | AST + model | 5,140,527 | 474.1 | 10.8 | 47.4 | 55.5 |
+| JSON | serde_json | Value tree | 3,520,517 | 8.5 | 412.5 | 0.85 | 1.0 |
+| JSON | rustemo 0.9.1 (its JSON example grammar) | AST | 3,520,517 | 149.4 | 23.6 | 14.9 | 17.5 |
+| YAML | serde_yaml 0.9 | Value tree | 4,050,512 | 73.6 | 55.1 | 7.4 | 8.6 |
+| TOML | toml | Table tree | 3,699,394 | 33.7 | 109.8 | 3.4 | 3.9 |
 
-At 1,000 claims the per-claim costs are the same within 3% (cola AST
-44.7 µs), so every reader is linear over this range.
+At 1,000 claims the per-claim costs of both rustemo parsers are the same
+within 3% (cola AST 42.3 µs, rustemo JSON 14.6 µs), so they are linear
+over this range. The others are within 5%, except toml, which is 12%
+cheaper per claim at the smaller size.
 
 What it says:
 
-- The rustemo-generated parser reads cola at about 11 MB/s. Of the time a
-  colap user pays, 93% is the generated lexer and parser (456.6 of
-  491.3 ms).
-- cola on rustemo takes about 5.9 times as long as YAML, 13 times as long
-  as TOML and 52 times as long as JSON for the same data.
-- The targets for a grammr-generated cola parser on this machine: under
-  77 ms for YAML parity, under 35 ms for TOML parity, under 9 ms for JSON
+- **The generator's share.** On identical JSON text, the rustemo-generated
+  parser takes 17.5 times as long as serde_json. Both build a tree with
+  owned strings; that factor is rustemo's runtime, with no difference of
+  format in it. It is the most direct statement of what grammr has to
+  remove.
+- **The rest of cola's gap.** cola on rustemo takes a further 2.9 times as
+  long as JSON on rustemo for the same claims (431.1 against 149.4 ms).
+  The cola text is 1.46 times the size, which leaves about 2 times per
+  byte. The two parsers differ in three ways that were not separated
+  here: cola's grammar has a `Layout` rule (rustemo then runs a nested
+  parser between tokens) where the JSON grammar uses rustemo's built-in
+  whitespace skipping; colap builds with location information on every
+  AST node; and the cola text is mostly indentation.
+- **Where a colap user's time goes.** 91% of it is the generated lexer and
+  parser (431.1 of 474.1 ms).
+- **Against the other formats.** cola on rustemo takes about 5.9 times as
+  long as YAML and 13 times as long as TOML. Even on JSON, a format with a
+  trivial grammar, rustemo is twice as slow as serde_yaml is on YAML.
+- **Targets on this machine.** For a grammr-generated JSON parser: 8.5 ms
+  is parity with serde_json. For a grammr-generated cola parser: under
+  74 ms for YAML parity, under 34 ms for TOML parity, under 9 ms for JSON
   parity.
+
+Earlier run, harness at GRM-0001, same machine and day: cola AST 456.6 ms,
+YAML 77.1, TOML 35.2, JSON 8.8. Every row was 3 to 6% slower in that
+session; the ratios were the same.
 
 Against the earlier comparison (draft deck of 2026-11-18, quoted in
 `docs/analysis/2026-12-03-rustemo-performance-baseline.md`): the order is

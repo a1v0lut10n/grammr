@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// JSON, as a rustemo grammar. Adapted from rustemo's JSON example
+// (examples/json/src/json.rustemo, Copyright 2022 Igor Dejanović,
+// Apache-2.0 OR MIT); the productions and terminals are unchanged.
+//
+// It is here as a benchmark workload: the same JSON text is read by this
+// rustemo-generated parser and by serde_json, which separates what the
+// generator costs from what a format costs. The grammar is kept as
+// upstream wrote it, quirks included (the number pattern's exponent
+// alternative is looser than JSON's), because the ledger never reaches
+// them and the point is rustemo as its users meet it.
+
+Value: False | True | Null | Object | Array | JsonNumber | JsonString;
+Object: "{" Member*[Comma] "}";
+Member: JsonString ":" Value;
+Array: "[" Value*[Comma] "]";
+
+terminals
+False: 'false';
+True: 'true';
+Null: 'null';
+Comma: ',';
+JsonNumber: /-?\d+(\.\d+)?(e|E[-+]?\d+)?/;
+JsonString: /"((\\")|[^"])*"/;
+
+OBracket: '[';
+CBracket: ']';
+OBrace: '{';
+CBrace: '}';
+Colon: ':';
