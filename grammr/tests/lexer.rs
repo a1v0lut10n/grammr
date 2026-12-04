@@ -4,8 +4,10 @@
 //! stated independently: one regex at a time with the regex crate, then
 //! the selection rule of the design record applied to the matches.
 
-use grammr::lexer::{Lexed, Token};
-use grammr_compiler::lexer::{LexerError, ModeSpec, ModeTables, Recognizer, Terminal};
+#![cfg(feature = "generator")]
+
+use grammr::lexer::{LexerError, ModeSpec, ModeTables, Recognizer, Terminal};
+use grammr::runtime::lexer::{Lexed, Token};
 
 /// colap 0.5.0's terminals, with its `WS` terminal as layout.
 fn cola() -> ModeSpec {

@@ -3,10 +3,12 @@
 //! The LR table builder: automaton size, conflict resolution, and what
 //! the tables accept.
 
-use grammr::lexer::Lexed;
-use grammr_compiler::grammar::Grammar;
-use grammr_compiler::lexer::ModeTables;
-use grammr_compiler::table::{Action, Merge, Options, Rejection, Table};
+#![cfg(feature = "generator")]
+
+use grammr::grammar::Grammar;
+use grammr::lexer::ModeTables;
+use grammr::runtime::lexer::Lexed;
+use grammr::table::{Action, Merge, Options, Rejection, Table};
 
 fn table(text: &str, options: &Options) -> (Grammar, Table) {
     let grammar = Grammar::parse(text).unwrap_or_else(|e| panic!("{e}"));

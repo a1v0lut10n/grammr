@@ -16,6 +16,8 @@ colap = { version = "=0.5.0", default-features = false }
 # For the grammars this crate generates rustemo parsers from itself
 # (build.rs); the same rustemo that colap 0.5.0 is built on.
 rustemo = "=0.9.1"
+# The runtime the generated lexers run on, and in the tests the table
+# builder, to check grammr's tables accept the ledgers.
 grammr = { path = "../grammr" }
 serde_json = "1"
 # Deprecated upstream, and still the YAML parser the reference comparison
@@ -24,9 +26,5 @@ serde_yaml = "0.9"
 toml = "1"
 
 [build-dependencies]
-grammr-compiler = { path = "../grammr-compiler" }
+grammr = { path = "../grammr" }
 rustemo-compiler = "=0.9.1"
-
-[dev-dependencies]
-# The table builder, to check grammr's tables accept the ledgers.
-grammr-compiler = { path = "../grammr-compiler" }

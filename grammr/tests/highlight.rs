@@ -3,8 +3,10 @@
 //! The editor's lexer (`grammr::highlight`) against the generator's
 //! reading of the same grammars.
 
+#![cfg(feature = "generator")]
+
+use grammr::grammar::{Grammar, Origin};
 use grammr::highlight::{LineState, TokenKind, line_tokens};
-use grammr_compiler::grammar::{Grammar, Origin};
 
 /// Grammars of some size, the language's own among them.
 const GRAMMARS: [&str; 3] = [

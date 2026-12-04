@@ -2,6 +2,8 @@
 
 //! The command-line tool, run as a program.
 
+#![cfg(feature = "generator")]
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -38,7 +40,7 @@ fn a_parser_goes_beside_its_grammar() {
         (Some(0), String::new(), String::new())
     );
     let parser = std::fs::read_to_string(dir.join("calc.rs")).unwrap();
-    assert_eq!(parser, grammr_compiler::generate::generate(CALC).unwrap());
+    assert_eq!(parser, grammr::generate::generate(CALC).unwrap());
 
     // Made again, it is written over; a file of someone's own is not.
     std::fs::write(dir.join("calc.grammr"), CALC.replace("Num", "Number")).unwrap();
@@ -64,7 +66,7 @@ fn a_parser_goes_beside_its_grammar() {
 fn where_the_parser_goes_can_be_said() {
     let dir = directory("output");
     std::fs::write(dir.join("calc.grammr"), CALC).unwrap();
-    let parser = grammr_compiler::generate::generate(CALC).unwrap();
+    let parser = grammr::generate::generate(CALC).unwrap();
     assert_eq!(
         grammr(&dir, &["-o", "-", "calc.grammr"]),
         (Some(0), parser.clone(), String::new())
@@ -172,7 +174,7 @@ fn a_grammar_with_conflicts_wants_a_glr_parser() {
     );
     assert_eq!(
         std::fs::read_to_string(dir.join("amb.rs")).unwrap(),
-        grammr_compiler::generate::generate_glr(AMBIGUOUS).unwrap()
+        grammr::generate::generate_glr(AMBIGUOUS).unwrap()
     );
 }
 

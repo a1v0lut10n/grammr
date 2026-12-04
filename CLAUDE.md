@@ -19,21 +19,28 @@ whatever its name. The language is still rustemo's, and the bench
 grammars keep `.rustemo` because rustemo, which reads them too,
 insists on it.
 
-Cargo workspace:
+Cargo workspace. **One crate, `grammr/`**, holds the generator, the
+command-line tool, the runtime and the highlighter (GRM-0022). The
+generator is the default feature `generator`; without it the crate
+depends on nothing and is the highlighter and the runtime's source, so
+`src/highlight.rs` and `src/runtime/` may use only `std`, and what
+belongs to the generator in `lib.rs`, `build.rs` and `tests/` is
+under `cfg(feature = "generator")`. Check both:
+`cargo clippy -p grammr --no-default-features --all-targets -- -D warnings`.
 
-- `grammr/` — the runtime of generated parsers: the lexer loop
-  (`src/lexer.rs`), the LR driver with its tree builder
-  (`src/parser.rs`) and the GLR driver with its forest (`src/glr.rs`). **Generated parsers do not link it: they embed a
-  copy of these files** (`grammr::SOURCES`), so the files use only
+- `grammr/src/runtime/` — the runtime of generated parsers: the lexer loop
+  (`lexer.rs`), the LR driver with its tree builder
+  (`parser.rs`) and the GLR driver with its forest (`glr.rs`). **Generated parsers do not link it: they embed a
+  copy of these files** (`grammr::runtime::SOURCES`), so the files use only
   `std` and refer to each other through `super`, never `crate`.
-  Beside them, not embedded: `src/highlight.rs`, an error-tolerant
+  Beside it, not embedded: `src/highlight.rs`, an error-tolerant
   line lexer of the grammar language for editors
   (`highlight::line_tokens`, with a `LineState` carried from line to
   line), as claimr and colap have for their languages; a change to
   the language's terminals is made there too
-  (`grammr-compiler/tests/highlight.rs` holds it to the generator's
+  (`grammr/tests/highlight.rs` holds it to the generator's
   reading). Markdown fences of grammar text are tagged `grammr`;
-- `grammr-compiler/` — the generator. So far the grammar front end
+- `grammr/src/` — the generator. So far the grammar front end
   (`src/grammar.rs`: a grammar's text in rustemo's language in, a
   `Grammar` out, notation sugar resolved) and the lexer generator for a
   single mode (`src/lexer.rs`: terminals and layout patterns in, tables
@@ -53,8 +60,8 @@ Cargo workspace:
   A parser builds that AST, a concrete syntax tree, or the client's own
   actions. For a grammar with conflicts `generate_glr` emits a GLR
   parser: a right-nulled table (`Options::glr()`) run by the RNGLR
-  driver in `grammr/src/glr.rs`, which only GLR parsers carry
-  (`grammr::GLR_SOURCE`) and which returns a forest. That driver is an
+  driver in `src/runtime/glr.rs`, which only GLR parsers carry
+  (`grammr::runtime::GLR_SOURCE`) and which returns a forest. That driver is an
   LR driver on plain vectors while it has one head and one action, and
   builds its stack graph only from an entry of several actions until
   the heads are one again. With actions (`glr::parse_with`, which a
@@ -77,7 +84,7 @@ Cargo workspace:
   is needed only when the grammar is to use notation it does not
   read. Nothing outside the reader in `src/grammar.rs` may use the
   parser's types. The language's comments nest, which the lexer skips by
-  counting (`grammr::lexer::Nested`, `Grammar::layout`);
+  counting (`grammr::runtime::lexer::Nested`, `Grammar::layout`);
 - `bench/` — the benchmark harness (`grammr-bench`): one generated ledger
   in cola, JSON, YAML and TOML, read by rustemo-generated parsers (colap
   for cola, rustemo's own JSON example grammar for JSON: the baseline) and
@@ -112,9 +119,9 @@ cargo run --release -p grammr-bench       # the benchmark table (see bench/READM
 cargo run --release -p grammr-bench -- --cola-factors   # cola's cost factors on rustemo
 cargo run --release -p grammr-bench -- --lexers         # grammr's generated lexers, tokens only
 cargo run --release -p grammr-bench -- --grammr         # grammr's generated parsers
-cargo run -p grammr-compiler -- FILE.grammr...           # the command-line tool: FILE.rs beside each grammar
-cargo run -p grammr-compiler -- --check FILE.grammr...   # what grammr makes of a grammar, generating nothing
-cargo run -p grammr-compiler --example bootstrap        # make the checked-in parser again (seldom needed)
+cargo run -p grammr -- FILE.grammr...           # the command-line tool: FILE.rs beside each grammar
+cargo run -p grammr -- --check FILE.grammr...   # what grammr makes of a grammar, generating nothing
+cargo run -p grammr --example bootstrap        # make the checked-in parser again (seldom needed)
 ```
 
 ## Ticket prefix

@@ -49,16 +49,17 @@ generator is allowed to be slow. The parsers it emits are not.
 - **Highlight tokens** (`grammr::highlight::line_tokens`):
   error-tolerant, line-based lexing of the grammar language in its
   own vocabulary, for editors and UIs; the grammar snippets below are
-  fenced as `grammr` for them
+  fenced as `grammr` for them. With `default-features = false` the
+  crate is only that, and depends on nothing
 - **Syntax errors with positions**: the offset, what was found and
   the terminals expected there
 - **Self-hosted**: grammr reads grammars with a parser it generates
-  from [the grammar of its own language](grammr-compiler/src/lang/grammr.grammr)
+  from [the grammar of its own language](grammr/src/lang/grammr.grammr)
   ([`docs/design/2026-12-04-two-stage-build-of-the-front-end.md`](docs/design/2026-12-04-two-stage-build-of-the-front-end.md))
 
 Current status: **early, and not yet published.** The **generator**
-(`grammr-compiler/`) and the **runtime** generated parsers embed
-(`grammr/`) are implemented for LR and GLR, with a **command-line
+and the **runtime** generated parsers embed, one crate (`grammr/`),
+are implemented for LR and GLR, with a **command-line
 tool** (`grammr`). Open: imports between grammar files, readings of different lengths of the
 same text in GLR, and the
 [claimr constraints in the grammar notation](docs/incubation/2026-12-03-claimr-constraints-in-grammar-notation.md)
@@ -67,7 +68,7 @@ the name refers to.
 ## Grammar
 
 The grammar language is Rustemo's, and the authoritative grammar of it
-is [`grammr-compiler/src/lang/grammr.grammr`](grammr-compiler/src/lang/grammr.grammr),
+is [`grammr/src/lang/grammr.grammr`](grammr/src/lang/grammr.grammr),
 written in the language itself. A grammar is rules, then the
 terminals they use:
 
@@ -230,7 +231,7 @@ cargo test
 ### On the command line
 
 ```bash
-cargo install --path grammr-compiler   # installs `grammr`
+cargo install --path grammr            # installs `grammr`
 
 grammr src/calc.grammr                 # writes src/calc.rs beside the grammar
 grammr --glr src/amb.grammr            # a GLR parser, for a grammar with conflicts
@@ -284,7 +285,7 @@ without a step by hand:
 
 ```toml
 [build-dependencies]
-grammr-compiler = { git = "https://github.com/a1v0lut10n/grammr.git" }
+grammr = { git = "https://github.com/a1v0lut10n/grammr.git" }
 ```
 
 ```rust
@@ -295,7 +296,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/calc.grammr");
     let grammar = std::fs::read_to_string("src/calc.grammr").unwrap();
     // `generate_glr` for a grammar with conflicts.
-    let parser = match grammr_compiler::generate::generate(&grammar) {
+    let parser = match grammr::generate::generate(&grammar) {
         Ok(parser) => parser,
         Err(error) => panic!("src/calc.grammr: {error}"),
     };
@@ -335,13 +336,7 @@ its `ast::parse` returns the first.
 ```
 grammr/
 ├── Cargo.toml               # the workspace
-├── grammr/                  # the runtime, which generated parsers embed a copy of
-│   └── src/
-│       ├── lexer.rs         # the lexer loop
-│       ├── highlight.rs     # the grammar language's tokens, for editors (not embedded)
-│       ├── parser.rs        # the LR driver and its tree builder
-│       └── glr.rs           # the GLR driver and its forest
-├── grammr-compiler/         # the generator
+├── grammr/                  # the crate: generator, command-line tool, runtime
 │   ├── build.rs             # generates the parser of the grammar language (stage 0)
 │   ├── src/
 │   │   ├── grammar.rs       # a grammar's text in, a Grammar out
@@ -351,6 +346,11 @@ grammr/
 │   │   ├── ast.rs           # the typed AST and the actions that build it
 │   │   ├── generate.rs      # a parser as one source file
 │   │   ├── main.rs          # the `grammr` command-line tool
+│   │   ├── highlight.rs     # the grammar language's tokens, for editors
+│   │   ├── runtime/         # what generated parsers embed a copy of
+│   │   │   ├── lexer.rs     # the lexer loop
+│   │   │   ├── parser.rs    # the LR driver and its tree builder
+│   │   │   └── glr.rs       # the GLR driver and its forest
 │   │   └── lang/
 │   │       ├── grammr.grammr    # THE grammar of the language (authoritative)
 │   │       └── stage0.rs        # a generated parser of it, checked in
@@ -373,8 +373,8 @@ cargo run --release -p grammr-bench -- --grammr   # grammr's generated parsers, 
 ```
 
 To change the grammar language: edit
-`grammr-compiler/src/lang/grammr.grammr` and the reader in
-`grammr-compiler/src/grammar.rs`. The build generates the parser
+`grammr/src/lang/grammr.grammr` and the reader in
+`grammr/src/grammar.rs`. The build generates the parser
 again; nothing is done by hand.
 
 A change that claims to make parsers faster comes with a measurement

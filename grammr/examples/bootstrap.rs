@@ -4,7 +4,7 @@
 //! what the generator as it is makes of `src/lang/grammr.grammr`.
 //!
 //! ```bash
-//! cargo run -p grammr-compiler --example bootstrap
+//! cargo run -p grammr --example bootstrap
 //! ```
 //!
 //! It is seldom needed. The build generates the parser the generator
@@ -18,7 +18,7 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let lang = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lang");
     let text = std::fs::read_to_string(lang.join("grammr.grammr")).expect("the grammar");
-    match grammr_compiler::generate::generate(&text) {
+    match grammr::generate::generate(&text) {
         Ok(source) => {
             // The file is part of this repository: its licence line
             // first, as on every source file here.
