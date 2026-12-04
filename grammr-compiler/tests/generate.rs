@@ -4,7 +4,7 @@
 //! generated source compiled on its own.
 
 use grammr::parser::{ParseError, Tree, parse, parse_tree};
-use grammr_compiler::generate::{GenerateError, Parser, generate};
+use grammr_compiler::generate::{GenerateError, Parser, generate, generate_glr};
 use grammr_compiler::grammar::Grammar;
 use grammr_compiler::modes::Lexer;
 use grammr_compiler::table::{Options, Table};
@@ -195,9 +195,16 @@ fn a_generated_parser_compiles_and_runs_on_its_own() {
     assert!(unicode.wide());
     std::fs::write(dir.join("unicode.rs"), unicode.emit()).unwrap();
     std::fs::write(dir.join("notation.rs"), generate(NOTATION).unwrap()).unwrap();
+    // A grammar an LR parser cannot be generated for: ambiguous, with
+    // an optional tail the GLR driver reduces without visiting.
+    let ambiguous = "E: E '+' E {Add} | E '*' E {Mul} | Num Bang?;\n\
+                     terminals Plus: '+'; Times: '*'; Bang: '!'; Num: /\\d+/;";
+    assert!(generate(ambiguous).is_err());
+    std::fs::write(dir.join("ambiguous.rs"), generate_glr(ambiguous).unwrap()).unwrap();
     let main = r##"
 #![forbid(unsafe_code)]
 #![deny(warnings)]
+mod ambiguous;
 mod calc;
 mod json;
 mod notation;
@@ -241,6 +248,18 @@ fn main() {
     println!("{:?}", notation::ast::parse("let x mut = (a + 1) + b; do f, g as h; do k; end"));
     println!("{:?}", notation::ast::parse("let y = 2;"));
     println!("{}", notation::ast::parse("let = 2;").unwrap_err().at);
+
+    // GLR: a forest, and each of its trees typed.
+    let input = "1 + 2! * 3";
+    let mut forest = ambiguous::parse_forest(input).unwrap();
+    println!("{} {}", forest.solutions(), forest.ambiguities());
+    for index in 0..forest.solutions() {
+        println!("{:?}", ambiguous::ast::build(&mut forest, input, index));
+    }
+    println!("{:?}", ambiguous::ast::build(&mut forest, input, 2));
+    println!("{:?}", ambiguous::ast::parse("7"));
+    let error = ambiguous::recognize("1 + * 2").unwrap_err();
+    println!("{} {:?}", error.at, ambiguous::expected(&error));
 }
 "##;
     std::fs::write(dir.join("main.rs"), main).unwrap();
@@ -278,6 +297,12 @@ Ok(Object([Member { span: Span { start: 1, end: 20 }, json_string: "\"é\"", val
 Ok(Doc { span: Span { start: 0, end: 48 }, items: [Let { span: Span { start: 0, end: 24 }, name: "x", mutable: true, expr: Add { span: Span { start: 12, end: 23 }, expr_1: C2(Add { span: Span { start: 13, end: 18 }, expr_1: Name("a"), expr_2: Num("1") }), expr_2: Name("b") } }, Do { span: Span { start: 25, end: 38 }, names: ["f", "g"], item_g1: Some("h") }, Do { span: Span { start: 39, end: 44 }, names: ["k"], item_g1: None }], tail: true })
 Ok(Doc { span: Span { start: 0, end: 10 }, items: [Let { span: Span { start: 0, end: 10 }, name: "y", mutable: false, expr: Num("2") }], tail: false })
 4
+2 1
+Some(Mul { span: Span { start: 0, end: 10 }, e_1: Add { span: Span { start: 0, end: 6 }, e_1: C3 { span: Span { start: 0, end: 2 }, num: "1", bang: false }, e_2: C3 { span: Span { start: 4, end: 6 }, num: "2", bang: true } }, e_2: C3 { span: Span { start: 9, end: 10 }, num: "3", bang: false } })
+Some(Add { span: Span { start: 0, end: 10 }, e_1: C3 { span: Span { start: 0, end: 2 }, num: "1", bang: false }, e_2: Mul { span: Span { start: 4, end: 10 }, e_1: C3 { span: Span { start: 4, end: 6 }, num: "2", bang: true }, e_2: C3 { span: Span { start: 9, end: 10 }, num: "3", bang: false } } })
+None
+Ok(C3 { span: Span { start: 0, end: 1 }, num: "7", bang: false })
+4 ["Num"]
 "###;
     assert_eq!(String::from_utf8_lossy(&ran.stdout), expected);
 }

@@ -162,5 +162,5 @@ fn layout_gets_no_type() {
     ));
     let layout = g.layout.expect("a layout rule");
     assert!(!ast.nodes[layout].reachable);
-    assert!(!ast.emit(&g).contains("Layout"));
+    assert!(!ast.emit(&g, false).contains("Layout"));
 }

@@ -104,6 +104,38 @@ per-token cost (the 17 times) is the larger prize behind it. It also says
 position tracking should be cheap enough to leave on: colap's users want
 spans and pay a tenth of their parse time for them today.
 
+## The GLR driver on grammars that do not need it (2026-12-04)
+
+`grammr-bench --grammr`, harness at GRM-0013, same machine and
+settings, 10,000 claims, best of 25, two runs within 1%. The cola and
+JSON grammars have no conflicts; generated as GLR parsers all the same,
+they say what the GLR driver costs against the LR driver on the same
+input.
+
+| Ledger | Driver | Builds | Best ms | MB/s | ns/token |
+|---|---|---|---|---|---|
+| cola | LR | syntax tree | 22.4 | 230 | 31.1 |
+| cola | LR | AST | 25.5 | 202 | 35.3 |
+| cola | GLR | forest | 66.4 | 77 | 92.2 |
+| cola | GLR | AST, by way of the forest | 96.0 | 54 | 133.3 |
+| JSON | LR | syntax tree | 16.5 | 214 | 21.7 |
+| JSON | LR | AST | 19.3 | 182 | 25.4 |
+| JSON | GLR | forest | 54.0 | 65 | 71.1 |
+| JSON | GLR | AST, by way of the forest | 75.0 | 47 | 98.6 |
+
+What it says:
+
+- **The GLR driver is 3.0 to 3.3 times slower than the LR driver where
+  no entry has two actions** (forest against syntax tree), and 3.8 to
+  3.9 times for an AST, which it builds in a second pass over the
+  forest. It does nothing yet to notice that it has one head: every
+  token is a level with its stack node, edge and forest nodes.
+- It is still several times faster than rustemo's LR parsers on the
+  same grammars (453.5 and 159.1 ms); rustemo's GLR parser was not
+  measured.
+- Reusing the vectors of levels took the forest rows from 73.9 to
+  64.7 ms (cola) and 64.4 to 53.3 ms (JSON); nothing else was tried.
+
 ## grammr's typed ASTs (2026-12-04)
 
 `grammr-bench --grammr`, harness at GRM-0012, same machine and

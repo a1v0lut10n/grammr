@@ -203,5 +203,5 @@ fn grammr_modes_and_tables_accept_the_ledgers() {
 #[test]
 fn grammr_parsers_parse_the_ledgers() {
     let rows = grammr_bench::generated::run(&[1, 250], 1).expect("both ledgers parse");
-    assert_eq!(rows.len(), 12);
+    assert_eq!(rows.len(), 20);
 }

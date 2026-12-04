@@ -11,15 +11,33 @@
 //! out of the box it builds a concrete syntax tree, or nothing. Typed
 //! ASTs inferred from the grammar are not here yet.
 
-use crate::grammar::{Grammar, GrammarError};
+use crate::grammar::{Grammar, GrammarError, Symbol};
 use crate::lexer::{constant_name, emit_table};
 use crate::modes::{Lexer, ModesError};
 use crate::table::{Action, Options, Table, TableError};
+use grammr::glr::GlrTables;
 use grammr::lexer::Mode;
 use grammr::parser::{
     ACCEPT, ERROR, MAX_PRODUCTION_LENGTH, MAX_PRODUCTIONS, REDUCE, SHIFT, Tables,
 };
 use std::fmt::{self, Write as _};
+
+/// The parts of a GLR parser's tables an LR parser has no use for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Glr {
+    /// The entries with more than one action: their number, then they.
+    pub multiple: Vec<u32>,
+    pub rhs_start: Vec<u32>,
+    pub rhs: Vec<u16>,
+    /// By nonterminal, the productions by which it derives nothing
+    /// (`nulled[nulled_start[n]..nulled_start[n + 1]]`), one that ends
+    /// first; and in how many ways it does (`u64::MAX`: endlessly many).
+    pub nulled_start: Vec<u32>,
+    pub nulled: Vec<u16>,
+    pub nulled_count: Vec<u64>,
+    /// How many entries have more than one action.
+    pub conflicts: usize,
+}
 
 /// A parser, generated: the lexer modes and the packed parser tables.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +58,8 @@ pub struct Parser {
     pub production_texts: Vec<String>,
     /// The module `ast`: the typed syntax tree and its actions.
     pub ast: String,
+    /// What the GLR driver needs besides; `None` for an LR parser.
+    pub glr: Option<Glr>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,13 +91,22 @@ impl fmt::Display for GenerateError {
 
 impl std::error::Error for GenerateError {}
 
-/// A grammar's text in, the source of its parser out.
+/// A grammar's text in, the source of its LR parser out. A grammar
+/// with conflicts is refused: see [`generate_glr`].
 pub fn generate(grammar: &str) -> Result<String, GenerateError> {
     let grammar = Grammar::parse(grammar).map_err(GenerateError::Grammar)?;
     Ok(Parser::new(&grammar, &Options::default())?.emit())
 }
 
+/// A grammar's text in, the source of its GLR parser out: for a
+/// grammar an LR table has conflicts on, ambiguous or not.
+pub fn generate_glr(grammar: &str) -> Result<String, GenerateError> {
+    let grammar = Grammar::parse(grammar).map_err(GenerateError::Grammar)?;
+    Ok(Parser::glr(&grammar)?.emit())
+}
+
 impl Parser {
+    /// An LR parser. The grammar's table must have no conflicts.
     pub fn new(grammar: &Grammar, options: &Options) -> Result<Parser, GenerateError> {
         let table = Table::build(grammar, options).map_err(GenerateError::Table)?;
         let conflicts = table.conflicts();
@@ -87,7 +116,17 @@ impl Parser {
                 conflicts.iter().map(describe).collect(),
             ));
         }
-        let lexer = Lexer::build(grammar, &table).map_err(GenerateError::Modes)?;
+        Parser::pack(grammar, &table, false)
+    }
+
+    /// A GLR parser: a right-nulled table, conflicts and all.
+    pub fn glr(grammar: &Grammar) -> Result<Parser, GenerateError> {
+        let table = Table::build(grammar, &Options::glr()).map_err(GenerateError::Table)?;
+        Parser::pack(grammar, &table, true)
+    }
+
+    fn pack(grammar: &Grammar, table: &Table, glr: bool) -> Result<Parser, GenerateError> {
+        let lexer = Lexer::build(grammar, table).map_err(GenerateError::Modes)?;
         // What a reduce entry and a shift entry have room for.
         let width = 2 + table.end + grammar.nonterminals.len();
         let longest = grammar.productions.iter().map(|p| p.rhs.len()).max();
@@ -98,27 +137,148 @@ impl Parser {
             return Err(GenerateError::TooLarge);
         }
         let row = |state: usize| (state * width) as u32;
+        let length = |production: usize| grammar.productions[production].rhs.len() as u32;
+        let pack = |action: &Action| match *action {
+            Action::Accept => ACCEPT,
+            Action::Shift(to) => SHIFT | row(to) << 2,
+            Action::Reduce(production) => {
+                REDUCE | (production as u32) << 2 | length(production) << 18
+            }
+            Action::ReduceNulled { production, length } => {
+                REDUCE | (production as u32) << 2 | (length as u32) << 18
+            }
+        };
+        let mut multiple: Vec<u32> = Vec::new();
+        let mut places: std::collections::HashMap<Vec<u32>, usize> = Default::default();
+        let mut conflicts = 0;
         let mut rows = Vec::with_capacity(table.states.len() * width);
         for (number, state) in table.states.iter().enumerate() {
             rows.push(lexer.mode_of_state[number] as u32);
-            rows.extend(state.actions.iter().map(|entry| match entry[..] {
-                [] => ERROR,
-                [Action::Accept] => ACCEPT,
-                [Action::Shift(to)] => SHIFT | row(to) << 2,
-                [Action::Reduce(production)] => {
-                    let len = grammar.productions[production].rhs.len() as u32;
-                    REDUCE | (production as u32) << 2 | len << 18
-                }
-                _ => unreachable!("conflicts were refused above"),
-            }));
+            for entry in &state.actions {
+                rows.push(match &entry[..] {
+                    [] => ERROR,
+                    [action] => pack(action),
+                    actions => {
+                        // An entry of several actions is a place in
+                        // `multiple`; the same actions share one.
+                        let mut list = vec![actions.len() as u32];
+                        list.extend(actions.iter().map(pack));
+                        conflicts += 1;
+                        let at = *places.entry(list.clone()).or_insert_with(|| {
+                            multiple.extend(&list);
+                            multiple.len() - list.len()
+                        });
+                        (at as u32 + 1) << 2
+                    }
+                });
+            }
             // State 0 has no way in, so row 0 can stand for "none".
             rows.extend(state.gotos.iter().map(|to| to.map_or(0, row)));
         }
-        let any_relex = lexer.relexed_entries() > 0;
+        if multiple.len() >= 1 << 29 {
+            return Err(GenerateError::TooLarge);
+        }
+        let glr = glr.then(|| {
+            let mut rhs_start = vec![0u32];
+            let mut rhs = Vec::new();
+            for production in &grammar.productions {
+                rhs.extend(production.rhs.iter().map(|e| match e.symbol {
+                    Symbol::Terminal(t) => t as u16,
+                    Symbol::NonTerminal(n) => (table.end + 1 + n) as u16,
+                }));
+                rhs_start.push(rhs.len() as u32);
+            }
+            // The production each nullable nonterminal derives nothing
+            // by first: one whose symbols were all found nullable
+            // before it, so that following first productions ends.
+            let count = grammar.nonterminals.len();
+            let mut first = vec![usize::MAX; count];
+            let derives_nothing = |first: &[usize], production: usize| {
+                let rhs = grammar.productions[production].rhs.iter();
+                rhs.map(|e| e.symbol).all(|symbol| match symbol {
+                    Symbol::Terminal(_) => false,
+                    Symbol::NonTerminal(n) => first[n] != usize::MAX,
+                })
+            };
+            loop {
+                let mut changed = false;
+                for (p, production) in grammar.productions.iter().enumerate() {
+                    if first[production.nonterminal] == usize::MAX && derives_nothing(&first, p) {
+                        first[production.nonterminal] = p;
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+            let mut nulled_start = vec![0u32];
+            let mut nulled: Vec<u16> = Vec::new();
+            for (n, nonterminal) in grammar.nonterminals.iter().enumerate() {
+                if first[n] != usize::MAX {
+                    nulled.push(first[n] as u16);
+                    let others = nonterminal.productions.iter().copied();
+                    let others = others.filter(|&p| p != first[n] && derives_nothing(&first, p));
+                    nulled.extend(others.map(|p| p as u16));
+                }
+                nulled_start.push(nulled.len() as u32);
+            }
+            // In how many ways: the sum over those productions of the
+            // product over their symbols. A nonterminal met again
+            // while being counted has endlessly many.
+            fn ways(
+                n: usize,
+                grammar: &Grammar,
+                productions: &dyn Fn(usize) -> Vec<u16>,
+                state: &mut [u8],
+                counts: &mut [u64],
+            ) -> u64 {
+                match state[n] {
+                    2 => return counts[n],
+                    1 => return u64::MAX,
+                    _ => state[n] = 1,
+                }
+                let mut total = 0u64;
+                for production in productions(n) {
+                    let mut product = 1u64;
+                    for element in &grammar.productions[production as usize].rhs {
+                        let Symbol::NonTerminal(m) = element.symbol else {
+                            unreachable!("a terminal derives something")
+                        };
+                        let of = ways(m, grammar, productions, state, counts);
+                        product = product.saturating_mul(of);
+                    }
+                    total = total.saturating_add(product);
+                }
+                state[n] = 2;
+                counts[n] = total;
+                total
+            }
+            let productions =
+                |n: usize| nulled[nulled_start[n] as usize..nulled_start[n + 1] as usize].to_vec();
+            let mut nulled_count = vec![0u64; count];
+            let mut state = vec![0u8; count];
+            for n in 0..count {
+                ways(n, grammar, &productions, &mut state, &mut nulled_count);
+            }
+            Glr {
+                multiple,
+                rhs_start,
+                rhs,
+                nulled_start,
+                nulled,
+                nulled_count,
+                conflicts,
+            }
+        });
+        // A GLR head lexes its own lookahead: nothing is kept across
+        // a reduction, so there is nothing to lex again.
+        let any_relex = glr.is_none() && lexer.relexed_entries() > 0;
         Ok(Parser {
             terminals: table.end,
             nonterminals: grammar.nonterminals.len(),
-            ast: crate::ast::Ast::infer(grammar).emit(grammar),
+            ast: crate::ast::Ast::infer(grammar).emit(grammar, glr.is_some()),
+            glr,
             rows,
             production_lhs: grammar
                 .productions
@@ -166,6 +326,21 @@ impl Parser {
         }
     }
 
+    /// The tables in the form the GLR driver runs. `None` for an LR
+    /// parser.
+    pub fn glr_tables<'a>(&'a self, modes: &'a [Mode<'a, u32>]) -> Option<GlrTables<'a, u32>> {
+        let glr = self.glr.as_ref()?;
+        Some(GlrTables {
+            lr: self.tables(modes),
+            multiple: &glr.multiple,
+            rhs_start: &glr.rhs_start,
+            rhs: &glr.rhs,
+            nulled_start: &glr.nulled_start,
+            nulled: &glr.nulled,
+            nulled_count: &glr.nulled_count,
+        })
+    }
+
     /// Whether some lexer mode is too large for `u16` entries, so that
     /// all are emitted with `u32`.
     pub fn wide(&self) -> bool {
@@ -191,7 +366,8 @@ impl Parser {
              #[allow(dead_code, clippy::all)]\n\
              pub mod runtime {\n",
         );
-        for (name, source) in grammr::SOURCES {
+        let glr_source = self.glr.as_ref().map(|_| grammr::GLR_SOURCE);
+        for (name, source) in grammr::SOURCES.into_iter().chain(glr_source) {
             let _ = writeln!(out, "pub mod {name} {{\n{source}}}");
         }
         out.push_str("}\n\n");
@@ -264,8 +440,32 @@ impl Parser {
             "PRODUCTIONS",
             &self.production_texts,
         );
-        out.push_str(
-            r#"
+        if let Some(glr) = &self.glr {
+            emit_table(&mut out, "MULTIPLE", "u32", &glr.multiple);
+            emit_table(&mut out, "RHS_START", "u32", &glr.rhs_start);
+            emit_table(&mut out, "RHS", "u16", &glr.rhs);
+            emit_table(&mut out, "NULLED_START", "u32", &glr.nulled_start);
+            emit_table(&mut out, "NULLED", "u16", &glr.nulled);
+            emit_table(&mut out, "NULLED_COUNT", "u64", &glr.nulled_count);
+            let _ = write!(
+                out,
+                "\n/// The grammar's tables for the GLR driver.\n\
+                 pub static GLR_TABLES: runtime::glr::GlrTables<'static, {entry}> = runtime::glr::GlrTables {{\n    \
+                 lr: TABLES,\n    multiple: &MULTIPLE,\n    rhs_start: &RHS_START,\n    rhs: &RHS,\n    \
+                 nulled_start: &NULLED_START,\n    nulled: &NULLED,\n    \
+                 nulled_count: &NULLED_COUNT,\n}};\n",
+            );
+            out.push_str(GLR_API);
+        } else {
+            out.push_str(LR_API);
+        }
+        out.push_str(&self.ast);
+        out
+    }
+}
+
+/// What a generated LR parser offers.
+const LR_API: &str = r#"
 #[allow(unused_imports)]
 pub use runtime::lexer::Token;
 #[allow(unused_imports)]
@@ -296,9 +496,60 @@ pub fn expected(error: &ParseError) -> Vec<&'static str> {
     let name = |kind: u16| TERMINAL_NAMES.get(kind as usize).copied().unwrap_or("end of input");
     error.expected(&TABLES).map(name).collect()
 }
-"#,
-        );
-        out.push_str(&self.ast);
-        out
-    }
+"#;
+
+/// What a generated GLR parser offers.
+const GLR_API: &str = r#"
+#[allow(unused_imports)]
+pub use runtime::glr::{Forest, ForestNode};
+#[allow(unused_imports)]
+pub use runtime::lexer::Token;
+#[allow(unused_imports)]
+pub use runtime::parser::{Actions, Node, ParseError, Tree};
+
+/// Parse `input` into the forest of its trees: one tree if the input
+/// is unambiguous, all of them if not.
+#[allow(dead_code)]
+pub fn parse_forest(input: &str) -> Result<Forest, ParseError> {
+    runtime::glr::parse(&GLR_TABLES, input)
 }
+
+/// Build the tree numbered `index` of a forest (from 0, below
+/// `Forest::solutions`) with `actions`. `None` if there is no such tree.
+#[allow(dead_code)]
+pub fn build<'i, A: Actions<'i>>(
+    forest: &mut Forest,
+    input: &'i str,
+    index: usize,
+    actions: &mut A,
+) -> Option<A::Value> {
+    forest.build(&GLR_TABLES, input, index, actions)
+}
+
+/// The tree numbered `index` of a forest as a concrete syntax tree.
+#[allow(dead_code)]
+pub fn tree(forest: &mut Forest, input: &str, index: usize) -> Option<Tree> {
+    forest.tree(&GLR_TABLES, input, index)
+}
+
+/// Parse `input` into the concrete syntax tree of its first tree.
+#[allow(dead_code)]
+pub fn parse_tree(input: &str) -> Result<Tree, ParseError> {
+    let mut forest = parse_forest(input)?;
+    Ok(tree(&mut forest, input, 0).expect("a forest has a tree"))
+}
+
+/// Is `input` a sentence of the grammar?
+#[allow(dead_code)]
+pub fn recognize(input: &str) -> Result<(), ParseError> {
+    parse_forest(input).map(|_| ())
+}
+
+/// The names of the terminals that would have been accepted where the
+/// error is, by the head the error is of.
+#[allow(dead_code)]
+pub fn expected(error: &ParseError) -> Vec<&'static str> {
+    let name = |kind: u16| TERMINAL_NAMES.get(kind as usize).copied().unwrap_or("end of input");
+    error.expected(&TABLES).map(name).collect()
+}
+"#;

@@ -45,6 +45,12 @@ fn actions_after(grammar: &Grammar, table: &Table, kernel: &str, on: &str) -> Ve
         .map(|action| match *action {
             Action::Shift(_) => "shift".to_string(),
             Action::Reduce(p) => format!("reduce {}", grammar.production_text(p)),
+            Action::ReduceNulled { production, length } => {
+                format!(
+                    "reduce {} after {length}",
+                    grammar.production_text(production)
+                )
+            }
             Action::Accept => "accept".to_string(),
         })
         .collect()

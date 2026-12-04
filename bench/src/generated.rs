@@ -30,11 +30,21 @@ pub mod json {
     include!(concat!(env!("OUT_DIR"), "/grammr_json_parser.rs"));
 }
 
+/// colap's grammar as a GLR parser.
+pub mod cola_glr {
+    include!(concat!(env!("OUT_DIR"), "/grammr_cola_glr.rs"));
+}
+
+/// The JSON grammar as a GLR parser.
+pub mod json_glr {
+    include!(concat!(env!("OUT_DIR"), "/grammr_json_glr.rs"));
+}
+
 /// One timed parse of a ledger of so many claims, checked: the time.
 type Run = fn(&str, usize) -> Result<Duration, String>;
 
 macro_rules! runs {
-    ($parser:ident, $tokens:ident, $ast:ident) => {{
+    ($parser:ident, $glr:ident, $tokens:ident, $ast:ident) => {{
         fn recognize(text: &str, _: usize) -> Result<Duration, String> {
             let text = black_box(text);
             let start = Instant::now();
@@ -73,10 +83,39 @@ macro_rules! runs {
             }
             Ok(elapsed)
         }
+        fn forest(text: &str, _: usize) -> Result<Duration, String> {
+            use $glr as glr;
+            let text = black_box(text);
+            let start = Instant::now();
+            let result = glr::parse_forest(text);
+            let elapsed = start.elapsed();
+            let mut forest =
+                black_box(result).map_err(|e| format!("syntax error at byte {}", e.at))?;
+            if forest.solutions() != 1 {
+                return Err(format!("{} trees in the forest", forest.solutions()));
+            }
+            Ok(elapsed)
+        }
+        fn glr_ast(text: &str, claims: usize) -> Result<Duration, String> {
+            use $glr as glr;
+            let text = black_box(text);
+            let start = Instant::now();
+            let result = glr::ast::parse(text);
+            let elapsed = start.elapsed();
+            let ast = black_box(result).map_err(|e| format!("syntax error at byte {}", e.at))?;
+            // The same types by another module: compared as text.
+            let lr = $parser::ast::parse(text).map_err(|e| format!("LR: {}", e.at))?;
+            if claims <= 250 && format!("{ast:?}") != format!("{lr:?}") {
+                return Err("the GLR parser's AST is not the LR parser's".into());
+            }
+            Ok(elapsed)
+        }
         [
             ("nothing", recognize as Run),
             ("syntax tree", tree as Run),
             ("AST", ast as Run),
+            ("forest (GLR)", forest as Run),
+            ("AST (GLR)", glr_ast as Run),
         ]
     }};
 }
@@ -159,16 +198,16 @@ pub fn run(sizes: &[usize], rounds: usize) -> Result<Vec<Row>, String> {
     /// How many tokens a ledger of a given size holds.
     type Expected = fn(usize) -> usize;
     /// A parser's runs, by what they build.
-    type Runs = [(&'static str, Run); 3];
+    type Runs = [(&'static str, Run); 5];
     let parsers: [(Format, Runs, Expected); 2] = [
         (
             Format::Cola,
-            runs!(cola, cola_tokens, cola_summary),
+            runs!(cola, cola_glr, cola_tokens, cola_summary),
             cola_tokens,
         ),
         (
             Format::Json,
-            runs!(json, json_tokens, json_summary),
+            runs!(json, json_glr, json_tokens, json_summary),
             json_tokens,
         ),
     ];
@@ -205,14 +244,14 @@ pub fn table(rows: &[Row]) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "{:>7}  {:<5} {:<18} {:<12} {:>9} {:>9} {:>9} {:>8} {:>9}",
+        "{:>7}  {:<5} {:<18} {:<13} {:>9} {:>9} {:>9} {:>8} {:>9}",
         "claims", "fmt", "parser", "builds", "bytes", "best ms", "median ms", "MB/s", "ns/token"
     );
     for row in rows {
         let seconds = row.best.as_secs_f64();
         let _ = writeln!(
             out,
-            "{:>7}  {:<5} {:<18} {:<12} {:>9} {:>9.2} {:>9.2} {:>8.1} {:>9.1}",
+            "{:>7}  {:<5} {:<18} {:<13} {:>9} {:>9.2} {:>9.2} {:>8.1} {:>9.1}",
             row.claims,
             row.format.name(),
             "grammr (generated)",
