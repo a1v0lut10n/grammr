@@ -101,3 +101,62 @@ fn grammr_lexers_find_every_token() {
     let rows = grammr_bench::lexers::run(&[1, 250], 1).expect("both ledgers lex");
     assert_eq!(rows.len(), 4);
 }
+
+/// grammr's lexer and LR tables together accept the ledgers: the tokens
+/// of the generated lexers, run through the tables built from the same
+/// grammar files. There is no grammr parser yet; this is a recognizer.
+#[test]
+fn grammr_tables_accept_the_ledgers() {
+    use grammr::lexer::{Lexed, Mode};
+    use grammr_bench::ledger::{self, Format};
+    use grammr_bench::lexers;
+    use grammr_compiler::grammar::Grammar;
+    use grammr_compiler::table::{Options, Table};
+
+    let cases: [(Format, &str, &Mode<'static>); 2] = [
+        (
+            Format::Cola,
+            "src/rustemo_cola/cola_layout.rustemo",
+            &lexers::cola::MODE,
+        ),
+        (
+            Format::Json,
+            "src/rustemo_json/json.rustemo",
+            &lexers::json::MODE,
+        ),
+    ];
+    for (format, path, mode) in cases {
+        let path = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
+        let grammar = Grammar::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let table = Table::build(&grammar, &Options::default()).unwrap();
+        assert!(table.conflicts().is_empty(), "{}", format.name());
+        // A token's kind is its index among the terminals the start rule
+        // reaches; the table numbers all of the grammar's terminals.
+        let terminals = grammar.terminals_of(grammar.start.unwrap());
+        let text = ledger::write(format, 250);
+        let (mut pos, mut tokens) = (0, Vec::new());
+        loop {
+            match mode.next(text.as_bytes(), pos) {
+                Lexed::Token(token) => {
+                    tokens.push(terminals[token.kind as usize]);
+                    pos = token.end;
+                }
+                Lexed::End => break,
+                Lexed::Error { at } => panic!("{}: no token at {at}", format.name()),
+            }
+        }
+        assert_eq!(
+            table.recognize(&grammar, &tokens),
+            Ok(()),
+            "{}",
+            format.name()
+        );
+        // And not just anything: without its last token the ledger is cut short.
+        tokens.pop();
+        assert!(
+            table.recognize(&grammar, &tokens).is_err(),
+            "{}",
+            format.name()
+        );
+    }
+}
