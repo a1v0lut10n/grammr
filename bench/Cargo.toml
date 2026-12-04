@@ -16,6 +16,7 @@ colap = { version = "=0.5.0", default-features = false }
 # For the grammars this crate generates rustemo parsers from itself
 # (build.rs); the same rustemo that colap 0.5.0 is built on.
 rustemo = "=0.9.1"
+grammr = { path = "../grammr" }
 serde_json = "1"
 # Deprecated upstream, and still the YAML parser the reference comparison
 # used; kept for comparability.
@@ -23,4 +24,5 @@ serde_yaml = "0.9"
 toml = "1"
 
 [build-dependencies]
+grammr-compiler = { path = "../grammr-compiler" }
 rustemo-compiler = "=0.9.1"

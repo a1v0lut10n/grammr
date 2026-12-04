@@ -11,12 +11,14 @@
 //! - [`parsers`] holds one timed, verified reader per parser;
 //! - [`runner`] runs them and reports;
 //! - [`factors`] is a separate experiment: what makes cola on rustemo
-//!   slower than JSON on rustemo.
+//!   slower than JSON on rustemo;
+//! - [`lexers`] runs grammr's generated lexers on the ledgers.
 
 #![forbid(unsafe_code)]
 
 pub mod factors;
 pub mod ledger;
+pub mod lexers;
 pub mod parsers;
 pub mod runner;
 pub mod rustemo_cola;

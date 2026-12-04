@@ -1,0 +1,392 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The lexer generator: terminals in, the tables of a lexer mode out.
+//!
+//! A mode's automaton is the product of one leftmost-first automaton per
+//! terminal, so each pattern keeps the meaning the regex crate gives it,
+//! lazy quantifiers and alternation order included
+//! (`docs/analysis/2026-12-04-lexer-mode-automaton-spike.md`).
+//!
+//! Which terminal wins is compiled into the tables. The rule, from the
+//! design record's decision 1:
+//!
+//! 1. the highest priority;
+//! 2. within it, a string terminal over any regex, however long the
+//!    regex match, and the longer string over the shorter;
+//! 3. among regexes, the longest match;
+//! 4. then the order of the terminals.
+//!
+//! Layout ranks below every terminal: it is what is recognised where no
+//! terminal matches.
+//!
+//! This is one mode over all the terminals given. Choosing modes per
+//! parser state needs the LR automaton and is not here yet.
+
+use grammr::lexer::{DEAD, Mode, START};
+use regex_automata::dfa::{Automaton, StartKind, dense};
+use regex_automata::util::primitives::StateID;
+use regex_automata::util::start;
+use regex_automata::{Anchored, MatchKind};
+use std::collections::HashMap;
+use std::fmt::{self, Write as _};
+
+/// How a terminal is recognised.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Recognizer {
+    /// The exact text.
+    Literal(String),
+    /// A regular expression in the regex crate's syntax, matched at the
+    /// current position. No lookaround, no backreferences.
+    Regex(String),
+}
+
+/// A terminal of the grammar, as far as lexing is concerned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Terminal {
+    pub name: String,
+    pub recognizer: Recognizer,
+    /// Higher wins. rustemo's default is 10.
+    pub priority: u32,
+}
+
+impl Terminal {
+    pub fn literal(name: &str, text: &str) -> Terminal {
+        Terminal {
+            name: name.into(),
+            recognizer: Recognizer::Literal(text.into()),
+            priority: 10,
+        }
+    }
+
+    pub fn regex(name: &str, pattern: &str) -> Terminal {
+        Terminal {
+            name: name.into(),
+            recognizer: Recognizer::Regex(pattern.into()),
+            priority: 10,
+        }
+    }
+
+    pub fn with_priority(mut self, priority: u32) -> Terminal {
+        self.priority = priority;
+        self
+    }
+}
+
+/// What one lexer mode recognises.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModeSpec {
+    /// A token's kind is its terminal's index here.
+    pub terminals: Vec<Terminal>,
+    /// Patterns of what is skipped between tokens: whitespace, comments.
+    pub layout: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LexerError {
+    /// The pattern is not a regular expression the automaton builder
+    /// accepts (syntax error, lookaround, Unicode word boundary).
+    Pattern { terminal: String, message: String },
+    /// The terminal can match the empty string, so it would match
+    /// everywhere and consume nothing.
+    MatchesEmpty { terminal: String },
+    /// The mode needs more states than a `u16` can number.
+    TooManyStates,
+    /// More byte classes than a `u8` can number cannot happen (there are
+    /// 256 bytes); more kinds than a `u16` can.
+    TooManyTerminals,
+}
+
+impl fmt::Display for LexerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LexerError::Pattern { terminal, message } => {
+                write!(f, "terminal `{terminal}`: {message}")
+            }
+            LexerError::MatchesEmpty { terminal } => {
+                write!(f, "terminal `{terminal}` can match the empty string")
+            }
+            LexerError::TooManyStates => f.write_str("the lexer mode needs more than 65535 states"),
+            LexerError::TooManyTerminals => f.write_str("more than 65534 terminals"),
+        }
+    }
+}
+
+impl std::error::Error for LexerError {}
+
+/// The tables of one lexer mode, as built. [`ModeTables::mode`] runs them;
+/// [`ModeTables::emit`] writes them out as Rust source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModeTables {
+    pub classes: [u8; 256],
+    pub class_count: usize,
+    pub transitions: Vec<u16>,
+    pub accept: Vec<u16>,
+    pub accept_at_end: Vec<u16>,
+    pub first_layout_kind: u16,
+    /// The terminals' names, by kind (layout not included).
+    pub kind_names: Vec<String>,
+}
+
+/// One pattern of the mode: a terminal or a layout pattern.
+struct Component {
+    name: String,
+    dfa: dense::DFA<Vec<u32>>,
+    /// Higher wins; see the module documentation.
+    rank: u32,
+}
+
+fn component(name: &str, pattern: &str, rank: u32) -> Result<Component, LexerError> {
+    let error = |message: String| LexerError::Pattern {
+        terminal: name.into(),
+        message,
+    };
+    let hir = regex_syntax::parse(pattern).map_err(|e| error(e.to_string()))?;
+    if hir.properties().minimum_len() == Some(0) {
+        return Err(LexerError::MatchesEmpty {
+            terminal: name.into(),
+        });
+    }
+    let config = dense::Config::new()
+        .match_kind(MatchKind::LeftmostFirst)
+        .start_kind(StartKind::Anchored)
+        .minimize(true);
+    let dfa = dense::Builder::new()
+        .configure(config)
+        .build(pattern)
+        .map_err(|e| error(e.to_string()))?;
+    Ok(Component {
+        name: name.into(),
+        dfa,
+        rank,
+    })
+}
+
+impl ModeTables {
+    /// Build the automaton of a mode.
+    pub fn build(spec: &ModeSpec) -> Result<ModeTables, LexerError> {
+        if spec.terminals.len() + spec.layout.len() >= u16::MAX as usize {
+            return Err(LexerError::TooManyTerminals);
+        }
+        // Ranks: layout is 0; a terminal's is its priority, doubled, plus
+        // one for a string terminal, plus one so that it is above layout.
+        let mut components = Vec::new();
+        for t in &spec.terminals {
+            let (pattern, literal) = match &t.recognizer {
+                Recognizer::Literal(text) => (regex_syntax::escape(text), 1),
+                Recognizer::Regex(pattern) => (pattern.clone(), 0),
+            };
+            components.push(component(&t.name, &pattern, t.priority * 2 + literal + 1)?);
+        }
+        for (i, pattern) in spec.layout.iter().enumerate() {
+            components.push(component(&format!("layout {i}"), pattern, 0)?);
+        }
+        let first_layout_kind = spec.terminals.len() as u16;
+
+        // A product state: where each component's automaton is, and the
+        // highest rank that has matched so far. A component that can no
+        // longer win (its rank is below that) is held in its dead state,
+        // which is what lets the automaton stop early and keeps "the
+        // highest rank wins" out of the lexer loop.
+        type Key = (Vec<StateID>, u32);
+        let dead_id = StateID::ZERO;
+        for c in &components {
+            debug_assert!(
+                c.dfa.is_dead_state(dead_id),
+                "{}: dead state is not 0",
+                c.name
+            );
+        }
+        // The best component in a match state, by rank and then by order,
+        // as (rank, kind + 1). All of them match at the same position.
+        let best = |tuple: &[StateID]| -> Option<(u32, u16)> {
+            (0..tuple.len())
+                .filter(|&i| components[i].dfa.is_match_state(tuple[i]))
+                .max_by_key(|&i| (components[i].rank, std::cmp::Reverse(i)))
+                .map(|i| (components[i].rank, i as u16 + 1))
+        };
+        // Normalise a tuple reached with `seen` as the best rank so far:
+        // its accept entry, and its key.
+        let settle = |mut tuple: Vec<StateID>, seen: u32| -> (u16, Key) {
+            let (accept, seen) = match best(&tuple) {
+                Some((rank, accept)) if rank >= seen => (accept, rank),
+                _ => (0, seen),
+            };
+            for (i, state) in tuple.iter_mut().enumerate() {
+                if components[i].rank < seen {
+                    *state = dead_id;
+                }
+            }
+            (accept, (tuple, seen))
+        };
+        let all_dead =
+            |tuple: &[StateID]| (0..tuple.len()).all(|i| components[i].dfa.is_dead_state(tuple[i]));
+
+        let anchored = start::Config::new().anchored(Anchored::Yes);
+        let mut start_tuple = Vec::new();
+        for c in &components {
+            let state = c
+                .dfa
+                .start_state(&anchored)
+                .map_err(|e| LexerError::Pattern {
+                    terminal: c.name.clone(),
+                    message: e.to_string(),
+                })?;
+            start_tuple.push(state);
+        }
+        let dead_key: Key = (vec![dead_id; components.len()], 0);
+        let start_key: Key = (start_tuple, 0);
+        let mut ids: HashMap<Key, u16> = HashMap::new();
+        ids.insert(dead_key.clone(), DEAD);
+        ids.insert(start_key.clone(), START);
+        let mut keys = vec![dead_key, start_key];
+        // Indexed by state; `rows[state][byte]`.
+        let mut rows: Vec<[u16; 256]> = Vec::new();
+        let mut accept = vec![0u16, 0];
+        let mut accept_at_end = Vec::new();
+
+        let mut next = 0;
+        while next < keys.len() {
+            let (tuple, seen) = keys[next].clone();
+            next += 1;
+            let at_end: Vec<StateID> = (0..tuple.len())
+                .map(|i| components[i].dfa.next_eoi_state(tuple[i]))
+                .collect();
+            accept_at_end.push(settle(at_end, seen).0);
+            let mut row = [DEAD; 256];
+            for byte in 0..=255u8 {
+                let to: Vec<StateID> = (0..tuple.len())
+                    .map(|i| components[i].dfa.next_state(tuple[i], byte))
+                    .collect();
+                let (accepted, mut key) = settle(to, seen);
+                if accepted == 0 && all_dead(&key.0) {
+                    key.1 = 0; // every way of dying is the one dead state
+                }
+                let id = match ids.get(&key) {
+                    Some(&id) => id,
+                    None => {
+                        let id =
+                            u16::try_from(keys.len()).map_err(|_| LexerError::TooManyStates)?;
+                        ids.insert(key.clone(), id);
+                        keys.push(key);
+                        accept.push(accepted);
+                        id
+                    }
+                };
+                debug_assert_eq!(accept[id as usize], accepted, "accept depends on the path");
+                row[byte as usize] = id;
+            }
+            rows.push(row);
+        }
+
+        // Bytes with the same column in every state form one class.
+        let mut class_of_column: HashMap<Vec<u16>, u8> = HashMap::new();
+        let mut classes = [0u8; 256];
+        for byte in 0..256 {
+            let column: Vec<u16> = rows.iter().map(|row| row[byte]).collect();
+            let count = class_of_column.len() as u8;
+            classes[byte] = *class_of_column.entry(column).or_insert(count);
+        }
+        let class_count = class_of_column.len();
+        let mut representative = vec![0usize; class_count];
+        for byte in (0..256).rev() {
+            representative[classes[byte] as usize] = byte;
+        }
+        let transitions = rows
+            .iter()
+            .flat_map(|row| representative.iter().map(|&byte| row[byte]))
+            .collect();
+
+        Ok(ModeTables {
+            classes,
+            class_count,
+            transitions,
+            accept,
+            accept_at_end,
+            first_layout_kind,
+            kind_names: spec.terminals.iter().map(|t| t.name.clone()).collect(),
+        })
+    }
+
+    /// The number of states of the automaton.
+    pub fn states(&self) -> usize {
+        self.accept.len()
+    }
+
+    /// The tables in the form the runtime runs.
+    pub fn mode(&self) -> Mode<'_> {
+        Mode {
+            classes: &self.classes,
+            class_count: self.class_count,
+            transitions: &self.transitions,
+            accept: &self.accept,
+            accept_at_end: &self.accept_at_end,
+            first_layout_kind: self.first_layout_kind,
+        }
+    }
+
+    /// The tables as Rust source: statics, a `MODE` to lex with, and a
+    /// constant per terminal kind. Meant to be `include!`d in a module.
+    pub fn emit(&self) -> String {
+        fn table<T: fmt::Display>(out: &mut String, name: &str, ty: &str, items: &[T]) {
+            let _ = writeln!(out, "pub static {name}: [{ty}; {}] = [", items.len());
+            for line in items.chunks(16) {
+                out.push_str("   ");
+                for item in line {
+                    let _ = write!(out, " {item},");
+                }
+                out.push('\n');
+            }
+            out.push_str("];\n");
+        }
+        let mut out = String::from("// Generated by grammr-compiler. Do not edit.\n\n");
+        table(&mut out, "CLASSES", "u8", &self.classes);
+        table(&mut out, "TRANSITIONS", "u16", &self.transitions);
+        table(&mut out, "ACCEPT", "u16", &self.accept);
+        table(&mut out, "ACCEPT_AT_END", "u16", &self.accept_at_end);
+        let _ = write!(
+            out,
+            "\npub static MODE: ::grammr::lexer::Mode<'static> = ::grammr::lexer::Mode {{\n    \
+             classes: &CLASSES,\n    class_count: {},\n    transitions: &TRANSITIONS,\n    \
+             accept: &ACCEPT,\n    accept_at_end: &ACCEPT_AT_END,\n    first_layout_kind: {},\n}};\n",
+            self.class_count, self.first_layout_kind,
+        );
+        out.push_str("\n/// Token kinds, by terminal.\n#[allow(dead_code)]\npub mod kind {\n");
+        for (kind, name) in self.kind_names.iter().enumerate() {
+            let _ = writeln!(out, "    pub const {}: u16 = {kind};", constant_name(name));
+        }
+        out.push_str("}\n\n/// Terminal names, by kind.\n");
+        let _ = writeln!(
+            out,
+            "#[allow(dead_code)]\npub static KIND_NAMES: [&str; {}] = [",
+            self.kind_names.len()
+        );
+        for name in &self.kind_names {
+            let _ = writeln!(out, "    {name:?},");
+        }
+        out.push_str("];\n");
+        out
+    }
+}
+
+/// `QuotedStringDouble` and `quoted_string` both become
+/// `QUOTED_STRING_DOUBLE`-style constant names.
+fn constant_name(name: &str) -> String {
+    let mut out = String::new();
+    let mut previous_lower = false;
+    for c in name.chars() {
+        if !c.is_ascii_alphanumeric() {
+            out.push('_');
+            previous_lower = false;
+            continue;
+        }
+        if c.is_ascii_uppercase() && previous_lower {
+            out.push('_');
+        }
+        previous_lower = c.is_ascii_lowercase() || c.is_ascii_digit();
+        out.push(c.to_ascii_uppercase());
+    }
+    if out.starts_with(|c: char| c.is_ascii_digit()) {
+        out.insert(0, '_');
+    }
+    out
+}

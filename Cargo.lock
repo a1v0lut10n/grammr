@@ -270,6 +270,8 @@ name = "grammr-bench"
 version = "0.0.0"
 dependencies = [
  "colap",
+ "grammr",
+ "grammr-compiler",
  "rustemo",
  "rustemo-compiler",
  "serde_json",
@@ -280,6 +282,12 @@ dependencies = [
 [[package]]
 name = "grammr-compiler"
 version = "0.0.0"
+dependencies = [
+ "grammr",
+ "regex",
+ "regex-automata",
+ "regex-syntax",
+]
 
 [[package]]
 name = "hashbrown"

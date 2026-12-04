@@ -262,15 +262,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "grammr"
+version = "0.0.0"
+
+[[package]]
 name = "grammr-bench"
 version = "0.0.0"
 dependencies = [
  "colap",
+ "grammr",
+ "grammr-compiler",
  "rustemo",
  "rustemo-compiler",
  "serde_json",
  "serde_yaml",
  "toml",
+]
+
+[[package]]
+name = "grammr-compiler"
+version = "0.0.0"
+dependencies = [
+ "grammr",
+ "regex-automata",
+ "regex-syntax",
 ]
 
 [[package]]

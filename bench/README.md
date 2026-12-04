@@ -8,6 +8,7 @@ cargo run --release -p grammr-bench                      # 1,000 and 10,000 clai
 cargo run --release -p grammr-bench -- --claims 50000 --rounds 5
 cargo run --release -p grammr-bench -- --json run.json   # also write the measurements
 cargo run --release -p grammr-bench -- --cola-factors    # what cola costs on top of JSON (below)
+cargo run --release -p grammr-bench -- --lexers          # grammr's generated lexers, tokens only (below)
 cargo test -p grammr-bench                               # the data checks, no timing
 ```
 
@@ -44,6 +45,15 @@ on rustemo slower than JSON on rustemo? It generates colap's grammar
 the AST, and reads an indented and a one-line cola text with all four:
 eight rows per size. The row with the rule, spans and indented text is
 colap's configuration and should match the colap row of the main table.
+
+## grammr's lexers
+
+`--lexers` runs the lexers grammr generates for the same two grammars
+(`build.rs` builds them from the grammar files' terminals, all in one
+mode, and includes the emitted tables). It reports tokens only: there is
+no grammr parser yet, so these rows are a floor for one and are not
+comparable with the main table. A pass fails unless it finds exactly the
+number of tokens the ledger holds.
 
 ## How it measures
 

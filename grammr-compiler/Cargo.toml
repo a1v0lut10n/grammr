@@ -11,3 +11,14 @@ license.workspace = true
 readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
+
+[dependencies]
+grammr = { path = "../grammr", version = "0.0.0" }
+# Generation-time only: terminal patterns are compiled to automata here and
+# emitted as tables, so generated parsers carry no regex engine.
+regex-automata = "0.4"
+regex-syntax = "0.8"
+
+[dev-dependencies]
+# The reference the generated automata are compared with.
+regex = "1"
