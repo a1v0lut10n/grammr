@@ -167,7 +167,7 @@ fn two_modes_are_compared_from_their_automata() {
             kinds.iter().map(|&k| (k, &terminals[k as usize])).collect();
         let layout: Vec<String> = layout.iter().map(|l| l.to_string()).collect();
         let names = terminals.iter().map(|t| t.name.clone()).collect();
-        ModeTables::build_with_kinds(&with_kinds, &layout, 4, names).unwrap()
+        ModeTables::build_with_kinds(&with_kinds, &layout, 4, names, None).unwrap()
     };
     let (id, kw, hash) = (Some(0), Some(1), Some(3));
     let layout = [r"\s+"];
