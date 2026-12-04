@@ -281,7 +281,7 @@ fn json_gets_the_default_layout() {
 /// The grammar language's own grammar is a grammar in that language.
 #[test]
 fn the_grammar_of_the_grammar_language() {
-    let grammar = file("src/lang/grammr.rustemo");
+    let grammar = file("src/lang/grammr.grammr");
     assert_eq!(grammar.nonterminals[0].name, "File");
     assert_eq!(grammar.terminals.len(), 43);
     let rules = grammar
