@@ -15,10 +15,14 @@ grammar notation.
 
 Cargo workspace:
 
-- `grammr/` — the runtime crate generated parsers link against;
-- `grammr-compiler/` — the generator.
+- `grammr/` — the runtime crate generated parsers link against (stub);
+- `grammr-compiler/` — the generator (stub);
+- `bench/` — the benchmark harness (`grammr-bench`): one generated ledger
+  in cola, JSON, YAML and TOML, read by colap (rustemo-generated, the
+  baseline) and the standard parsers of the other formats. Recorded runs
+  live in `docs/reference/benchmarks.md`.
 
-Both are stubs: the project is at the analysis stage. Start from
+The project is at the analysis stage. Start from
 `docs/analysis/` (what is slow in rustemo and why; the research landscape)
 and `docs/incubation/` (claimr constraints in the grammar notation).
 
@@ -39,6 +43,7 @@ cargo build
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all -- --check
+cargo run --release -p grammr-bench       # the benchmark table (see bench/README.md)
 ```
 
 ## Ticket prefix

@@ -5,8 +5,10 @@ is based on [Rustemo](https://github.com/igordejanovic/rustemo) and keeps
 its grammar notation as a starting point; what changes is the generated
 code and the runtime underneath it, which are designed for parsing speed.
 
-**Status: project start.** Nothing is implemented. The repository currently
-holds the analyses the design will be built on.
+**Status: project start.** No parser code yet. The repository holds the
+analyses the design will be built on and the benchmark harness that will
+judge it; the baseline it has to beat is in
+[docs/reference/benchmarks.md](docs/reference/benchmarks.md).
 
 ## Direction
 
@@ -27,6 +29,7 @@ holds the analyses the design will be built on.
 ```
 grammr/            runtime crate for generated parsers (stub)
 grammr-compiler/   the generator (stub)
+bench/             benchmark harness: cola on rustemo against JSON, YAML, TOML
 docs/              analyses, design records, journal (see docs/README.md)
 ```
 

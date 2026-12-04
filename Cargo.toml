@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["grammr", "grammr-compiler"]
+members = ["grammr", "grammr-compiler", "bench"]
 
 [workspace.package]
 version = "0.0.0"
