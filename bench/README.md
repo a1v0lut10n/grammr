@@ -68,8 +68,8 @@ must.
 
 The same two grammars are also generated as GLR parsers and run for
 their forest and for the AST of its one tree. Neither grammar has a
-conflict, so these rows say what the GLR driver costs where the LR
-driver would do; a forest must hold exactly one tree, and on small
+conflict, so the GLR driver has one head throughout and these rows say
+what it costs where the LR driver would do; a forest must hold exactly one tree, and on small
 ledgers the AST must equal the LR parser's.
 
 The AST rows are the ones to hold against the rustemo rows of the main

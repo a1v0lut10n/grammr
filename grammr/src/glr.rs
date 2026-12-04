@@ -23,6 +23,14 @@
 //!
 //! Stack and forest are flat vectors of small records that refer to
 //! each other by index. Nothing is reference counted.
+//!
+//! Most of a grammar that needs all this needs it in a few places.
+//! While there is one head and its entry has one action, the driver is
+//! an LR driver: the top of the stack is two plain vectors, no graph,
+//! no levels, the token kept across reductions. It builds the graph
+//! from those vectors when an entry has several actions, and goes back
+//! to them when the heads are one again. (Elkhound's idea: McPeak and
+//! Necula 2004.) The forest is built either way.
 
 use super::lexer::{Entry, Lexed, Token};
 use super::parser::{ACCEPT, Actions, ERROR, ParseError, Tables, Tree, TreeBuilder};
@@ -93,6 +101,8 @@ pub struct Forest {
     pub roots: Vec<u32>,
     /// How many trees each node has; filled when first asked.
     counts: Vec<usize>,
+    /// Some node derives its span in more than one way.
+    ambiguous: bool,
 }
 
 struct GssNode {
@@ -147,6 +157,14 @@ struct Driver<'t, 'a, 'i, E> {
     path_ends: Vec<u32>,
     path_labels: Vec<u32>,
     walk: Vec<u32>,
+    /// The top of the stack while there is one head: the states above
+    /// the stack node `base`, and the forest node of each.
+    base: u32,
+    states: Vec<u32>,
+    labels: Vec<u32>,
+    /// How many of them, at the top, are of reductions made since the
+    /// last shift: they end where the head stands.
+    fresh: usize,
 }
 
 const NO_TOKEN: u16 = u16::MAX;
@@ -409,11 +427,173 @@ impl<E: Entry> Driver<'_, '_, '_, E> {
             next: NONE,
         });
         // After the ones it has: the first found stays the first.
+        forest.ambiguous |= last != NONE || tail > 1;
         let new = forest.families.len() as u32 - 1;
         match last {
             NONE => forest.nodes[node as usize].first_family = new,
             last => forest.families[last as usize].next = new,
         }
+    }
+
+    /// The LR driver, for as long as there is one head and one action:
+    /// from `self.position`, on the stack above `self.base`. It returns
+    /// when the input is accepted (`true`), or when it is the graph's
+    /// turn: an entry of several actions or of none, or a reduction
+    /// that would go below a stack node with more than one edge. The
+    /// stack is then as it was before that entry.
+    fn linear(&mut self) -> bool {
+        let tables = self.tables.lr;
+        let rows = tables.rows;
+        let goto_base = 2 + tables.terminals;
+        let mut kept: Option<Token> = None;
+        loop {
+            let state = match self.states.last() {
+                Some(&state) => state,
+                None => self.nodes[self.base as usize].state,
+            };
+            let token = match kept {
+                Some(token) => token,
+                None => {
+                    let mode = &tables.modes[rows[state as usize] as usize];
+                    match mode.next(self.input, self.position) {
+                        Lexed::Token(token) => token,
+                        Lexed::End => Token {
+                            kind: tables.terminals as u16,
+                            start: self.input.len() as u32,
+                            end: self.input.len() as u32,
+                        },
+                        Lexed::Error { .. } => return false,
+                    }
+                }
+            };
+            let action = rows[state as usize + 1 + token.kind as usize];
+            match action & 3 {
+                2 => {
+                    self.forest.nodes.push(ForestNode {
+                        symbol: token.kind,
+                        is_token: true,
+                        start: token.start,
+                        end: token.end,
+                        first_family: NONE,
+                    });
+                    self.states.push(action >> 2);
+                    self.labels.push(self.forest.nodes.len() as u32 - 1);
+                    self.position = token.end;
+                    self.fresh = 0;
+                    kept = None;
+                }
+                3 => {
+                    let production = ((action >> 2) & 0xFFFF) as usize;
+                    let length = (action >> 18) as usize;
+                    // The children: from the vectors, and below them
+                    // from the graph while it is a chain.
+                    let above = length.min(self.labels.len());
+                    let mut under = self.base;
+                    self.path_labels.clear();
+                    for _ in above..length {
+                        let edge = self.nodes[under as usize].first_edge;
+                        if edge == NONE || self.edges[edge as usize].next != NONE {
+                            return false;
+                        }
+                        self.path_labels.push(self.edges[edge as usize].label);
+                        under = self.edges[edge as usize].to;
+                    }
+                    self.path_labels.reverse();
+                    let kept_above = self.labels.len() - above;
+                    self.path_labels
+                        .extend_from_slice(&self.labels[kept_above..]);
+                    let below = match kept_above {
+                        0 => self.nodes[under as usize].state,
+                        _ => self.states[kept_above - 1],
+                    };
+                    let lhs = tables.production_lhs[production];
+                    let to = rows[below as usize + goto_base + lhs as usize];
+                    if to == 0 {
+                        return false;
+                    }
+                    let symbols = &self.tables.rhs[self.tables.rhs_start[production] as usize
+                        ..self.tables.rhs_start[production + 1] as usize];
+                    let nodes = &self.forest.nodes;
+                    let start = match length {
+                        0 => token.start,
+                        _ => nodes[self.path_labels[0] as usize].start,
+                    };
+                    let end = match length == symbols.len() && length != 0 {
+                        true => nodes[self.path_labels[length - 1] as usize].end,
+                        false => token.start,
+                    };
+                    let tail = symbols[length..].iter().fold(1usize, |ways, &symbol| {
+                        ways.saturating_mul(ways_of_nothing(self.tables, symbol))
+                    });
+                    self.forest.nodes.push(ForestNode {
+                        symbol: lhs,
+                        is_token: false,
+                        start,
+                        end,
+                        first_family: NONE,
+                    });
+                    let label = self.forest.nodes.len() as u32 - 1;
+                    self.add_family(label, production as u16, 0..length, (token.start, tail));
+                    self.base = under;
+                    self.states.truncate(kept_above);
+                    self.labels.truncate(kept_above);
+                    self.states.push(to);
+                    self.labels.push(label);
+                    self.fresh = self.fresh.saturating_sub(length) + 1;
+                    kept = Some(token);
+                    if !tables.relex.is_empty() {
+                        let entry = state as usize / tables.width() * (tables.terminals + 1);
+                        if tables.relex[entry + token.kind as usize] {
+                            kept = None;
+                        }
+                    }
+                }
+                _ => {
+                    // Accepting needs the start rule's node at hand.
+                    let Some(&root) = self.labels.last() else {
+                        return false;
+                    };
+                    if action != ACCEPT {
+                        return false;
+                    }
+                    self.forest.roots.push(root);
+                    return true;
+                }
+            }
+        }
+    }
+
+    /// The vectors of the one head become stack nodes: the graph's
+    /// turn. The result is the top node, alone in its level.
+    fn graph(&mut self) -> u32 {
+        let mut top = self.base;
+        // What the one head reduced where it stands ends in this
+        // level: another way to derive the same is a family of the
+        // same forest node.
+        let reduced_from = self.labels.len() - self.fresh;
+        self.fresh = 0;
+        self.ending.clear();
+        for i in 0..self.states.len() {
+            if i >= reduced_from {
+                let symbol = self.forest.nodes[self.labels[i] as usize].symbol;
+                self.ending.push((symbol, top, self.labels[i]));
+            }
+            self.nodes.push(GssNode {
+                state: self.states[i],
+                first_edge: NONE,
+                token: Token {
+                    kind: NO_TOKEN,
+                    start: 0,
+                    end: 0,
+                },
+            });
+            let node = self.nodes.len() as u32 - 1;
+            self.add_edge(node, top, self.labels[i]);
+            top = node;
+        }
+        self.states.clear();
+        self.labels.clear();
+        top
     }
 
     /// Every head that shifts does: into the level its token ends at.
@@ -490,6 +670,10 @@ pub fn parse<E: Entry>(tables: &GlrTables<'_, E>, input: &str) -> Result<Forest,
         path_ends: Vec::new(),
         path_labels: Vec::new(),
         walk: Vec::new(),
+        base: 0,
+        states: Vec::new(),
+        labels: Vec::new(),
+        fresh: 0,
     };
     driver.nodes.push(GssNode {
         state: 0,
@@ -500,60 +684,84 @@ pub fn parse<E: Entry>(tables: &GlrTables<'_, E>, input: &str) -> Result<Forest,
             end: 0,
         },
     });
-    driver.pending.insert(0, vec![0]);
     let mut accepted = Vec::new();
     let mut error = None;
-    while let Some((position, level)) = driver.pending.pop_first() {
-        driver.position = position;
-        let mut done = std::mem::replace(&mut driver.level, level);
-        done.clear();
-        driver.spare.push(done);
-        driver.ending.clear();
-        driver.lexed.clear();
-        accepted.clear();
-        // The nodes shifted into this level, with the edges they got.
-        for i in 0..driver.level.len() {
-            let node = driver.level[i];
-            if driver.start(node) {
-                accepted.push(node);
-            }
-            let mut edge = driver.nodes[node as usize].first_edge;
-            while edge != NONE {
-                driver.reduce_over(node, edge);
-                edge = driver.edges[edge as usize].next;
-            }
+    loop {
+        // One head: an LR parser, until it is not.
+        if driver.linear() {
+            break;
         }
-        while let Some(reduction) = driver.reductions.pop() {
-            driver.reduce(reduction, &mut accepted);
-        }
-        for &node in &accepted {
-            let mut edge = driver.nodes[node as usize].first_edge;
-            while edge != NONE {
-                let Edge { label, next, .. } = driver.edges[edge as usize];
-                if !driver.forest.roots.contains(&label) {
-                    driver.forest.roots.push(label);
+        let top = driver.graph();
+        let mut level = driver.spare.pop().unwrap_or_default();
+        level.push(top);
+        driver.pending.insert(driver.position, level);
+        // Several heads: levels, until they are one again.
+        let mut one = None;
+        while let Some((position, level)) = driver.pending.pop_first() {
+            driver.position = position;
+            // One head left, and not the one the vectors just became,
+            // which has its entry of several actions still to do.
+            if driver.pending.is_empty() && level.len() == 1 && level[0] != top {
+                one = Some(level[0]);
+                let mut level = level;
+                level.clear();
+                driver.spare.push(level);
+                break;
+            }
+            let mut done = std::mem::replace(&mut driver.level, level);
+            done.clear();
+            driver.spare.push(done);
+            driver.lexed.clear();
+            accepted.clear();
+            // The nodes shifted into this level, with the edges they got.
+            for i in 0..driver.level.len() {
+                let node = driver.level[i];
+                if driver.start(node) {
+                    accepted.push(node);
                 }
-                edge = next;
+                let mut edge = driver.nodes[node as usize].first_edge;
+                while edge != NONE {
+                    driver.reduce_over(node, edge);
+                    edge = driver.edges[edge as usize].next;
+                }
             }
-        }
-        // What to say if this is as far as it gets: a head that could
-        // neither shift nor accept, the one that saw furthest.
-        let stuck = driver.level.iter().copied().max_by_key(|&n| {
-            let token = driver.nodes[n as usize].token;
-            (token.start, token.kind != NO_TOKEN)
-        });
-        if let Some(node) = stuck {
-            let node = &driver.nodes[node as usize];
-            error = Some(ParseError {
-                at: node.token.start,
-                state: (node.state as usize / tables.lr.width()) as u16,
-                found: match node.token.kind {
-                    NO_TOKEN => None,
-                    kind => Some(kind),
-                },
+            while let Some(reduction) = driver.reductions.pop() {
+                driver.reduce(reduction, &mut accepted);
+            }
+            for &node in &accepted {
+                let mut edge = driver.nodes[node as usize].first_edge;
+                while edge != NONE {
+                    let Edge { label, next, .. } = driver.edges[edge as usize];
+                    if !driver.forest.roots.contains(&label) {
+                        driver.forest.roots.push(label);
+                    }
+                    edge = next;
+                }
+            }
+            // What to say if this is as far as it gets: a head that could
+            // neither shift nor accept, the one that saw furthest.
+            let stuck = driver.level.iter().copied().max_by_key(|&n| {
+                let token = driver.nodes[n as usize].token;
+                (token.start, token.kind != NO_TOKEN)
             });
+            if let Some(node) = stuck {
+                let node = &driver.nodes[node as usize];
+                error = Some(ParseError {
+                    at: node.token.start,
+                    state: (node.state as usize / tables.lr.width()) as u16,
+                    found: match node.token.kind {
+                        NO_TOKEN => None,
+                        kind => Some(kind),
+                    },
+                });
+            }
+            driver.shift();
+            driver.ending.clear();
         }
-        driver.shift();
+        match one {
+            Some(node) => driver.base = node,
+            None => break,
+        }
     }
     match driver.forest.roots.is_empty() {
         false => Ok(driver.forest),
@@ -610,6 +818,11 @@ impl Forest {
     /// (`A: A | ...`).
     fn count(&mut self) {
         if !self.counts.is_empty() {
+            return;
+        }
+        if !self.ambiguous {
+            // One way everywhere: one tree, and nothing to walk for.
+            self.counts = vec![1; self.nodes.len()];
             return;
         }
         // 0: not seen; 1: being counted (on the walk's path); 2: done.
@@ -683,71 +896,87 @@ impl Forest {
             }
             index -= count;
         }
-        enum Step {
-            Enter(u32, usize),
-            /// With the number of the way its missing symbols derive
-            /// nothing.
-            Leave(u32, Family, usize),
+        /// A node to enter (`family` is `NONE`) with the number of
+        /// its tree, or to leave by a family, with the number of the
+        /// way its missing symbols derive nothing.
+        struct Step {
+            node: u32,
+            family: u32,
+            index: usize,
         }
-        let mut steps = vec![Step::Enter(root?, index)];
+        let enter = |node: u32, index: usize| Step {
+            node,
+            family: NONE,
+            index,
+        };
+        let mut steps = vec![enter(root?, index)];
         let mut values: Vec<A::Value> = Vec::new();
         while let Some(step) = steps.pop() {
-            match step {
-                Step::Enter(id, mut index) => {
-                    let node = self.nodes[id as usize];
-                    if node.is_token {
-                        let token = Token {
-                            kind: node.symbol,
-                            start: node.start,
-                            end: node.end,
-                        };
-                        let text = &input[node.start as usize..node.end as usize];
-                        values.push(actions.token(token, text));
-                        continue;
-                    }
+            let id = step.node;
+            let node = self.nodes[id as usize];
+            match step.family {
+                NONE if node.is_token => {
+                    let token = Token {
+                        kind: node.symbol,
+                        start: node.start,
+                        end: node.end,
+                    };
+                    let text = &input[node.start as usize..node.end as usize];
+                    values.push(actions.token(token, text));
+                }
+                NONE if !self.ambiguous => {
+                    // One way everywhere: nothing to choose.
+                    let family = node.first_family;
+                    steps.push(Step {
+                        node: id,
+                        family,
+                        index: 0,
+                    });
+                    let children = self.children(self.families[family as usize]);
+                    steps.extend(children.iter().rev().map(|&child| enter(child, 0)));
+                }
+                NONE => {
                     // The family the index falls in, then the index of
                     // each child: the digits of a number whose bases
                     // are the children's counts.
-                    let count = |family: Family| {
-                        let children = self.children(family).iter();
-                        children.fold(family.tail, |p, &c| {
-                            p.saturating_mul(self.counts[c as usize])
-                        })
-                    };
-                    let mut chosen = None;
-                    for family in self.families(id) {
-                        let count = count(family);
+                    let mut index = step.index;
+                    let mut family = node.first_family;
+                    loop {
+                        let f = *self.families.get(family as usize)?;
+                        let children = self.children(f).iter();
+                        let count = children
+                            .fold(f.tail, |p, &c| p.saturating_mul(self.counts[c as usize]));
                         if index < count {
-                            chosen = Some(family);
                             break;
                         }
                         index -= count;
+                        family = f.next;
                     }
-                    let family = chosen.or_else(|| self.families(id).next())?;
-                    let tail = family.tail.max(1);
-                    steps.push(Step::Leave(id, family, index % tail));
+                    let f = self.families[family as usize];
+                    let tail = f.tail.max(1);
+                    steps.push(Step {
+                        node: id,
+                        family,
+                        index: index % tail,
+                    });
                     index /= tail;
-                    for &child in self.children(family).iter().rev() {
+                    for &child in self.children(f).iter().rev() {
                         let count = self.counts[child as usize].max(1);
-                        steps.push(Step::Enter(child, index % count));
+                        steps.push(enter(child, index % count));
                         index /= count;
                     }
                 }
-                Step::Leave(id, family, tail) => {
-                    let node = self.nodes[id as usize];
+                family => {
+                    let family = self.families[family as usize];
                     let production = family.production as usize;
                     let rhs = &tables.rhs[tables.rhs_start[production] as usize
                         ..tables.rhs_start[production + 1] as usize];
                     // What the parser did not visit derives nothing.
                     let missing = &rhs[family.children as usize..];
-                    nothing(
-                        tables,
-                        missing,
-                        tail,
-                        family.nulled_at,
-                        actions,
-                        &mut values,
-                    );
+                    if !missing.is_empty() {
+                        let at = family.nulled_at;
+                        nothing(tables, missing, step.index, at, actions, &mut values);
+                    }
                     let base = values.len() - rhs.len();
                     let value = actions.reduce(
                         family.production,
