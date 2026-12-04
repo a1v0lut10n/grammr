@@ -31,6 +31,14 @@
 //! from those vectors when an entry has several actions, and goes back
 //! to them when the heads are one again. (Elkhound's idea: McPeak and
 //! Necula 2004.) The forest is built either way.
+//!
+//! Given actions ([`parse_with`]), the one head calls them as the LR
+//! driver does and has their values on its stack, and no forest.
+//! Where the graph takes over, the values become leaves of the forest
+//! it builds; when the heads are one again, what the graph left on the
+//! stack is built from that forest as the head comes to reduce it, if
+//! it has one tree. From the first part that has several, the rest of
+//! the input goes to the forest, and the caller chooses a tree.
 
 use super::lexer::{Entry, Lexed, Token};
 use super::parser::{ACCEPT, Actions, ERROR, ParseError, Tables, Tree, TreeBuilder};
@@ -88,6 +96,9 @@ struct Family {
     /// In how many ways they do.
     tail: usize,
     next: u32,
+    /// Not a production: a value built while parsing, numbered
+    /// `nulled_at`.
+    built: bool,
 }
 
 /// Every tree of an input.
@@ -425,6 +436,7 @@ impl<E: Entry> Driver<'_, '_, '_, E> {
             nulled_at,
             tail,
             next: NONE,
+            built: false,
         });
         // After the ones it has: the first found stays the first.
         forest.ambiguous |= last != NONE || tail > 1;
@@ -647,11 +659,335 @@ impl<E: Entry> Driver<'_, '_, '_, E> {
     }
 }
 
+/// What one head has built with the client's actions.
+struct Direct<'x, 'i, A: Actions<'i>> {
+    input: &'i str,
+    actions: &'x mut A,
+    /// The values above the stack node `base`, one per state of
+    /// `states`, and what each is of.
+    values: Vec<A::Value>,
+    marks: Vec<Mark>,
+    /// The values that became leaves of the forest, by their number.
+    built: Vec<Option<A::Value>>,
+    spare: Vec<A::Value>,
+}
+
+#[derive(Clone, Copy)]
+struct Mark {
+    symbol: u16,
+    is_token: bool,
+    start: u32,
+    end: u32,
+}
+
+/// Why the one head stopped.
+enum Turn {
+    Accepted,
+    /// The graph's turn.
+    Graph,
+    /// What is to be reduced has more than one tree: no more values.
+    Forest,
+}
+
+impl<'i, E: Entry> Driver<'_, '_, 'i, E> {
+    /// [`Driver::linear`] with the client's actions: values on the
+    /// stack and no forest nodes. It stops as `linear` does, and where
+    /// a reduction takes in something with several trees.
+    fn direct<A: Actions<'i>>(&mut self, direct: &mut Direct<'_, 'i, A>) -> Turn {
+        let tables = self.tables.lr;
+        let rows = tables.rows;
+        let goto_base = 2 + tables.terminals;
+        let mut kept: Option<Token> = None;
+        loop {
+            let state = match self.states.last() {
+                Some(&state) => state,
+                None => self.nodes[self.base as usize].state,
+            };
+            let token = match kept {
+                Some(token) => token,
+                None => {
+                    let mode = &tables.modes[rows[state as usize] as usize];
+                    match mode.next(self.input, self.position) {
+                        Lexed::Token(token) => token,
+                        Lexed::End => Token {
+                            kind: tables.terminals as u16,
+                            start: self.input.len() as u32,
+                            end: self.input.len() as u32,
+                        },
+                        Lexed::Error { .. } => return Turn::Graph,
+                    }
+                }
+            };
+            let action = rows[state as usize + 1 + token.kind as usize];
+            match action & 3 {
+                2 => {
+                    let text = &direct.input[token.start as usize..token.end as usize];
+                    direct.values.push(direct.actions.token(token, text));
+                    direct.marks.push(Mark {
+                        symbol: token.kind,
+                        is_token: true,
+                        start: token.start,
+                        end: token.end,
+                    });
+                    self.states.push(action >> 2);
+                    self.position = token.end;
+                    self.fresh = 0;
+                    kept = None;
+                }
+                3 => {
+                    let production = ((action >> 2) & 0xFFFF) as usize;
+                    let length = (action >> 18) as usize;
+                    // The children: from the vectors, and below them
+                    // from the graph while it is a chain.
+                    let above = length.min(direct.values.len());
+                    let mut under = self.base;
+                    self.path_labels.clear();
+                    for _ in above..length {
+                        let edge = self.nodes[under as usize].first_edge;
+                        if edge == NONE || self.edges[edge as usize].next != NONE {
+                            return Turn::Graph;
+                        }
+                        self.path_labels.push(self.edges[edge as usize].label);
+                        under = self.edges[edge as usize].to;
+                    }
+                    let kept_above = direct.values.len() - above;
+                    let below = match kept_above {
+                        0 => self.nodes[under as usize].state,
+                        _ => self.states[kept_above - 1],
+                    };
+                    let lhs = tables.production_lhs[production];
+                    let to = rows[below as usize + goto_base + lhs as usize];
+                    if to == 0 {
+                        return Turn::Graph;
+                    }
+                    let symbols = &self.tables.rhs[self.tables.rhs_start[production] as usize
+                        ..self.tables.rhs_start[production + 1] as usize];
+                    let missing = &symbols[length..];
+                    let one_way = missing
+                        .iter()
+                        .all(|&symbol| ways_of_nothing(self.tables, symbol) == 1);
+                    if !one_way {
+                        return Turn::Forest;
+                    }
+                    let start = match (length, self.path_labels.last()) {
+                        (0, _) => token.start,
+                        (_, Some(&first)) => self.forest.nodes[first as usize].start,
+                        (_, None) => direct.marks[kept_above].start,
+                    };
+                    let last = match direct.marks.last() {
+                        Some(mark) if above != 0 => mark.end,
+                        _ => match self.path_labels.first() {
+                            Some(&label) => self.forest.nodes[label as usize].end,
+                            None => token.start,
+                        },
+                    };
+                    let end = match length == symbols.len() && length != 0 {
+                        true => last,
+                        false => token.start,
+                    };
+                    if !self.path_labels.is_empty() {
+                        // What the graph left on the stack: built now,
+                        // if each has one tree. The values above them
+                        // are all taken (`kept_above` is 0).
+                        for i in 0..self.path_labels.len() {
+                            if !self.forest.single(self.path_labels[i], &mut self.walk) {
+                                return Turn::Forest;
+                            }
+                        }
+                        std::mem::swap(&mut direct.values, &mut direct.spare);
+                        for &label in self.path_labels.iter().rev() {
+                            let built = &mut direct.built;
+                            let mut take = |number: u32| {
+                                let value = built[number as usize].take();
+                                value.expect("a value is in one tree once")
+                            };
+                            let value = self.forest.build_node(
+                                self.tables,
+                                direct.input,
+                                (label, None),
+                                direct.actions,
+                                &mut take,
+                            );
+                            direct.values.push(value.expect("a node has a tree"));
+                        }
+                        direct.values.append(&mut direct.spare);
+                    }
+                    if !missing.is_empty() {
+                        let values = &mut direct.values;
+                        nothing(self.tables, missing, 0, token.start, direct.actions, values);
+                    }
+                    let base = direct.values.len() - symbols.len();
+                    let children = direct.values.drain(base..);
+                    let value = direct
+                        .actions
+                        .reduce(production as u16, start, end, children);
+                    direct.values.push(value);
+                    direct.marks.truncate(kept_above);
+                    direct.marks.push(Mark {
+                        symbol: lhs,
+                        is_token: false,
+                        start,
+                        end,
+                    });
+                    self.base = under;
+                    self.states.truncate(kept_above);
+                    self.states.push(to);
+                    self.fresh = self.fresh.saturating_sub(length) + 1;
+                    kept = Some(token);
+                    if !tables.relex.is_empty() {
+                        let entry = state as usize / tables.width() * (tables.terminals + 1);
+                        if tables.relex[entry + token.kind as usize] {
+                            kept = None;
+                        }
+                    }
+                }
+                _ => {
+                    // Accepting needs the start rule's value at hand.
+                    if direct.values.is_empty() || action != ACCEPT {
+                        return Turn::Graph;
+                    }
+                    return Turn::Accepted;
+                }
+            }
+        }
+    }
+
+    /// The values of the one head become leaves of the forest, for
+    /// [`Driver::linear`] and [`Driver::graph`] to go on from.
+    fn leaves<A: Actions<'i>>(&mut self, direct: &mut Direct<'_, 'i, A>) {
+        let forest = &mut self.forest;
+        for (value, mark) in direct.values.drain(..).zip(direct.marks.drain(..)) {
+            forest.families.push(Family {
+                production: 0,
+                first_child: forest.child_ids.len() as u32,
+                children: 0,
+                nulled_at: direct.built.len() as u32,
+                tail: 1,
+                next: NONE,
+                built: true,
+            });
+            direct.built.push(Some(value));
+            forest.nodes.push(ForestNode {
+                symbol: mark.symbol,
+                is_token: mark.is_token,
+                start: mark.start,
+                end: mark.end,
+                first_family: forest.families.len() as u32 - 1,
+            });
+            self.labels.push(forest.nodes.len() as u32 - 1);
+        }
+    }
+}
+
+/// What [`parse_with`] made of an input.
+#[derive(Debug)]
+pub enum Parsed<V> {
+    /// The input has one tree: its value.
+    One(V),
+    /// It has several.
+    Many(Trees<V>),
+}
+
+/// The trees of an input that has several, with the values built
+/// where it had one way to go.
+#[derive(Debug)]
+pub struct Trees<V> {
+    forest: Forest,
+    built: Vec<Option<V>>,
+}
+
+impl<V> Trees<V> {
+    /// How many trees the input has.
+    pub fn solutions(&mut self) -> usize {
+        self.forest.solutions()
+    }
+
+    /// How many nodes of the trees derive their span in more than one
+    /// way.
+    pub fn ambiguities(&self) -> usize {
+        self.forest.ambiguities()
+    }
+
+    /// The value of the tree numbered `index` (from 0, below
+    /// [`Trees::solutions`]). `None` if there is no such tree. The
+    /// values built while parsing are cloned into it; `actions` are to
+    /// be the ones the input was parsed with, if they keep anything.
+    pub fn build<'i, A: Actions<'i, Value = V>, E>(
+        &mut self,
+        tables: &GlrTables<'_, E>,
+        input: &'i str,
+        index: usize,
+        actions: &mut A,
+    ) -> Option<V>
+    where
+        V: Clone,
+    {
+        let (root, index) = self.forest.root(index)?;
+        let built = &self.built;
+        let mut copy = |number: u32| built[number as usize].clone().expect("not taken");
+        self.forest
+            .build_node(tables, input, (root, Some(index)), actions, &mut copy)
+    }
+}
+
+/// Parse `input`, building with `actions` as far as there is one way
+/// to go: the value of its one tree, or its trees to choose from.
+///
+/// Children are built before their parents. Other than that the order
+/// of the calls is not that of the input, and a call may be for a
+/// reading that comes to nothing if the input is not a sentence.
+pub fn parse_with<'i, A: Actions<'i>, E: Entry>(
+    tables: &GlrTables<'_, E>,
+    input: &'i str,
+    actions: &mut A,
+) -> Result<Parsed<A::Value>, ParseError> {
+    let mut direct = Direct {
+        input,
+        actions,
+        values: Vec::with_capacity(64),
+        marks: Vec::with_capacity(64),
+        built: Vec::new(),
+        spare: Vec::new(),
+    };
+    let mut forest = run(tables, input, Some(&mut direct))?;
+    if let Some(value) = direct.values.pop() {
+        return Ok(Parsed::One(value));
+    }
+    let mut built = direct.built;
+    if forest.solutions() != 1 {
+        return Ok(Parsed::Many(Trees { forest, built }));
+    }
+    let (root, index) = forest.root(0).expect("a forest has a tree");
+    let mut take = |number: u32| {
+        let value = built[number as usize].take();
+        value.expect("a value is in one tree once")
+    };
+    let value = forest.build_node(
+        tables,
+        input,
+        (root, Some(index)),
+        direct.actions,
+        &mut take,
+    );
+    Ok(Parsed::One(value.expect("a forest has a tree")))
+}
+
 /// Parse `input` into the forest of its trees.
 ///
 /// The error, if no head gets to the end, is that of a head at the
 /// last position any head reached.
 pub fn parse<E: Entry>(tables: &GlrTables<'_, E>, input: &str) -> Result<Forest, ParseError> {
+    run::<(), E>(tables, input, None)
+}
+
+/// The driver. With `direct`, the one head builds values: if it is
+/// the one to accept, the forest has no root and the value is the
+/// last of `direct.values`.
+fn run<'i, A: Actions<'i>, E: Entry>(
+    tables: &GlrTables<'_, E>,
+    input: &'i str,
+    mut direct: Option<&mut Direct<'_, 'i, A>>,
+) -> Result<Forest, ParseError> {
     let mut driver = Driver {
         tables,
         input: input.as_bytes(),
@@ -688,8 +1024,20 @@ pub fn parse<E: Entry>(tables: &GlrTables<'_, E>, input: &str) -> Result<Forest,
     let mut error = None;
     loop {
         // One head: an LR parser, until it is not.
-        if driver.linear() {
-            break;
+        let turn = match direct.as_deref_mut() {
+            Some(direct) => driver.direct(direct),
+            None if driver.linear() => Turn::Accepted,
+            None => Turn::Graph,
+        };
+        if let Turn::Accepted = turn {
+            return Ok(driver.forest);
+        }
+        if let Some(values) = direct.as_deref_mut() {
+            driver.leaves(values);
+            if let Turn::Forest = turn {
+                direct = None;
+                continue;
+            }
         }
         let top = driver.graph();
         let mut level = driver.spare.pop().unwrap_or_default();
@@ -885,20 +1233,61 @@ impl Forest {
         index: usize,
         actions: &mut A,
     ) -> Option<A::Value> {
+        let (root, index) = self.root(index)?;
+        let index = self.ambiguous.then_some(index);
+        let mut built = |_| unreachable!("a forest of `parse` has no values");
+        self.build_node(tables, input, (root, index), actions, &mut built)
+    }
+
+    /// The root the tree numbered `index` is of, and its number there.
+    fn root(&mut self, index: usize) -> Option<(u32, usize)> {
         self.count();
         let mut index = index;
-        let mut root = None;
-        for &candidate in &self.roots {
-            let count = self.counts[candidate as usize];
+        for &root in &self.roots {
+            let count = self.counts[root as usize];
             if index < count {
-                root = Some(candidate);
-                break;
+                return Some((root, index));
             }
             index -= count;
         }
-        /// A node to enter (`family` is `NONE`) with the number of
-        /// its tree, or to leave by a family, with the number of the
-        /// way its missing symbols derive nothing.
+        None
+    }
+
+    /// Does everything under a node derive its span in one way?
+    fn single(&self, node: u32, walk: &mut Vec<u32>) -> bool {
+        if !self.ambiguous {
+            return true;
+        }
+        walk.clear();
+        walk.push(node);
+        while let Some(node) = walk.pop() {
+            // A walk that came back to a node would have met one with
+            // two ways first: one into the cycle and one out of it.
+            if let Some(&family) = self
+                .families
+                .get(self.nodes[node as usize].first_family as usize)
+            {
+                if family.next != NONE || family.tail > 1 {
+                    return false;
+                }
+                walk.extend_from_slice(self.children(family));
+            }
+        }
+        true
+    }
+
+    /// The value of a node's tree numbered `index`; without a number,
+    /// of its one tree (the trees are then not counted). `built` gives
+    /// the values built while parsing.
+    fn build_node<'i, A: Actions<'i>, E>(
+        &self,
+        tables: &GlrTables<'_, E>,
+        input: &'i str,
+        (root, index): (u32, Option<usize>),
+        actions: &mut A,
+        built: &mut dyn FnMut(u32) -> A::Value,
+    ) -> Option<A::Value> {
+        let choose = index.is_some();
         struct Step {
             node: u32,
             family: u32,
@@ -909,13 +1298,17 @@ impl Forest {
             family: NONE,
             index,
         };
-        let mut steps = vec![enter(root?, index)];
+        let mut steps = vec![enter(root, index.unwrap_or(0))];
         let mut values: Vec<A::Value> = Vec::new();
         while let Some(step) = steps.pop() {
             let id = step.node;
             let node = self.nodes[id as usize];
             match step.family {
                 NONE if node.is_token => {
+                    if let Some(family) = self.families.get(node.first_family as usize) {
+                        values.push(built(family.nulled_at));
+                        continue;
+                    }
                     let token = Token {
                         kind: node.symbol,
                         start: node.start,
@@ -924,7 +1317,7 @@ impl Forest {
                     let text = &input[node.start as usize..node.end as usize];
                     values.push(actions.token(token, text));
                 }
-                NONE if !self.ambiguous => {
+                NONE if !choose => {
                     // One way everywhere: nothing to choose.
                     let family = node.first_family;
                     steps.push(Step {
@@ -968,6 +1361,10 @@ impl Forest {
                 }
                 family => {
                     let family = self.families[family as usize];
+                    if family.built {
+                        values.push(built(family.nulled_at));
+                        continue;
+                    }
                     let production = family.production as usize;
                     let rhs = &tables.rhs[tables.rhs_start[production] as usize
                         ..tables.rhs_start[production + 1] as usize];

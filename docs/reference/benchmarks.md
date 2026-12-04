@@ -104,6 +104,52 @@ per-token cost (the 17 times) is the larger prize behind it. It also says
 position tracking should be cheap enough to leave on: colap's users want
 spans and pay a tenth of their parse time for them today.
 
+## A GLR parser's AST, built while parsing (2026-12-04)
+
+`grammr-bench --grammr`, harness at GRM-0015, same machine and
+settings, 10,000 claims, best of 25, two runs within 2%. A GLR
+parser's `ast::parse` now has the one head call the actions as it
+parses (`glr::parse_with`); the row was the forest and then a walk of
+it. The forest rows are unchanged.
+
+| Ledger | Driver | Builds | Best ms | Before (GRM-0014) | MB/s | ns/token |
+|---|---|---|---|---|---|---|
+| cola | LR | AST | 25.7 | | 200 | 35.7 |
+| cola | GLR | AST | 33.1 | 56.0 | 155 | 46.0 |
+| JSON | LR | AST | 19.2 | | 183 | 25.2 |
+| JSON | GLR | AST | 23.4 | 39.6 | 151 | 30.8 |
+
+What it says:
+
+- **A GLR parser's AST costs 1.2 to 1.3 times the LR parser's** where
+  the grammar has no conflicts (it was 2.1 times). The second pass is
+  gone; what is left was not looked into. The loop keeps more per
+  stack entry than the LR driver's (the symbol, for when the graph
+  takes over), and cola's right-nulled table has four entries of
+  several actions that send it to the graph.
+
+One measurement outside the harness (a scratch test, not kept): a
+grammar of statements, some not LR (`P: 'n' P 'n' | 'n'`, one tree)
+and some ambiguous (`E: E '+' E | N`), 600,000 tokens, best of 15,
+building a concrete syntax tree.
+
+| Input | Forest, then its tree | While parsing |
+|---|---|---|
+| no statement needs the graph | 22.7 | 15.1 |
+| one statement in 98 is not LR | 24.7 | 18.1 |
+| every other statement is not LR | 73.8 | 80.0 |
+| one ambiguous statement, the last | 26.8 | 15.0 |
+| one ambiguous statement, the first | 26.5 | 27.4 |
+
+- Where the graph is needed now and then, building while parsing
+  keeps most of its gain.
+- **Where it is needed all the time it is 8% slower** than the forest
+  and a walk: values go into the forest as leaves and are built out of
+  it again at every turn.
+- From the first part with several trees the rest of the input goes
+  to the forest, so an ambiguity at the start gains nothing and one at
+  the end loses nothing.
+
 ## The GLR driver with one head (2026-12-04)
 
 `grammr-bench --grammr`, harness at GRM-0014, same machine and

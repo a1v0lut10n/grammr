@@ -499,7 +499,7 @@ pub fn expected(error: &ParseError) -> Vec<&'static str> {
 /// What a generated GLR parser offers.
 const GLR_API: &str = r#"
 #[allow(unused_imports)]
-pub use runtime::glr::{Forest, ForestNode};
+pub use runtime::glr::{Forest, ForestNode, Parsed, Trees};
 #[allow(unused_imports)]
 pub use runtime::lexer::Token;
 #[allow(unused_imports)]
@@ -522,6 +522,33 @@ pub fn build<'i, A: Actions<'i>>(
     actions: &mut A,
 ) -> Option<A::Value> {
     forest.build(&GLR_TABLES, input, index, actions)
+}
+
+/// Parse `input`, building with `actions` wherever it can be read in
+/// one way: the value of its one tree, or its trees to choose from.
+/// Nothing is built twice where the grammar is deterministic, and no
+/// forest is made there.
+#[allow(dead_code)]
+pub fn parse_with<'i, A: Actions<'i>>(
+    input: &'i str,
+    actions: &mut A,
+) -> Result<Parsed<A::Value>, ParseError> {
+    runtime::glr::parse_with(&GLR_TABLES, input, actions)
+}
+
+/// Build the tree numbered `index` (from 0, below `Trees::solutions`)
+/// of an input that has several. `None` if there is no such tree.
+#[allow(dead_code)]
+pub fn build_from<'i, A: Actions<'i>>(
+    trees: &mut Trees<A::Value>,
+    input: &'i str,
+    index: usize,
+    actions: &mut A,
+) -> Option<A::Value>
+where
+    A::Value: Clone,
+{
+    trees.build(&GLR_TABLES, input, index, actions)
 }
 
 /// The tree numbered `index` of a forest as a concrete syntax tree.

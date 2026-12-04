@@ -11,8 +11,9 @@ source file, with no run-time dependency. The parser builds a typed
 AST inferred from the grammar (text borrowed from the input), a concrete
 syntax tree, or whatever the client's own actions build. For a grammar
 an LR table has conflicts on, ambiguous or not, it generates a GLR
-parser (RNGLR), which returns the forest of the input's trees and runs
-as an LR parser wherever the grammar leaves it one way to go. The grammar reader runs on a rustemo-generated parser as
+parser (RNGLR), which runs as an LR parser wherever the grammar leaves
+it one way to go, building as it parses there, and returns the one
+tree of the input or the forest of its trees. The grammar reader runs on a rustemo-generated parser as
 a bootstrap, to be replaced by one grammr generates itself. The
 repository also holds the analyses and the
 [design](docs/design/2026-12-04-lexer-and-runtime-contract.md) the work
