@@ -49,8 +49,8 @@ colap's configuration and should match the colap row of the main table.
 ## grammr's lexers
 
 `--lexers` runs the lexers grammr generates for the same two grammars
-(`build.rs` builds them from the grammar files' terminals, all in one
-mode, and includes the emitted tables). It reports tokens only: there is
+(`build.rs` reads the grammar files with grammr's front end, puts all of
+a grammar's terminals in one mode, and includes the emitted tables). It reports tokens only: there is
 no grammr parser yet, so these rows are a floor for one and are not
 comparable with the main table. A pass fails unless it finds exactly the
 number of tokens the ledger holds.

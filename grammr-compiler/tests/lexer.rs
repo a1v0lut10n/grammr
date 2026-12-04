@@ -310,9 +310,26 @@ fn patterns_that_cannot_be_lexed_are_rejected() {
     );
     // Lookahead is not regular; the regex syntax itself refuses it.
     assert!(matches!(build(r"a(?=b)"), Err(LexerError::Pattern { .. })));
-    // A Unicode word boundary cannot be compiled to a DFA.
-    assert!(matches!(build(r"a\b"), Err(LexerError::Pattern { .. })));
-    assert!(build(r"a(?-u:\b)").is_ok());
+}
+
+/// `\b` is the ASCII word boundary: `é` is not a word character for it,
+/// so `if` followed by `é` is still the keyword.
+#[test]
+fn word_boundaries_are_ascii() {
+    let spec = ModeSpec {
+        terminals: vec![
+            Terminal::regex("If", r"if\b"),
+            Terminal::regex("Word", r"\w+"),
+        ],
+        layout: vec![],
+    };
+    let tables = ModeTables::build(&spec).unwrap();
+    let scan = |text: &str| tables.mode().scan(text.as_bytes(), 0);
+    assert_eq!(scan("if x"), Some((0, 2))); // a tie in length: the first
+    assert_eq!(scan("if("), Some((0, 2)));
+    assert_eq!(scan("iffy"), Some((1, 4)));
+    assert_eq!(scan("ifé"), Some((1, 4))); // `\w` is Unicode: the word is longer
+    assert_eq!(scan("if"), Some((0, 2)));
 }
 
 #[test]
