@@ -26,9 +26,9 @@
 //! GLR tables).
 
 use crate::grammar::{Grammar, GrammarError};
-use crate::lexer::{LexerError, ModeTables};
+use crate::lexer::{DEAD, LexerError, ModeTables, START};
 use crate::table::{Action, Table};
-use grammr::lexer::{DEAD, Lexed, START};
+use grammr::lexer::Lexed;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 

@@ -5,41 +5,61 @@
 //! Each token is lexed in the mode of the state that needs it and kept
 //! across reductions. A step is a table lookup and a push or a pop on
 //! three stacks that grow once and are reused: states, spans, values.
+//! The time of a step is the chain of loads from one state to the next,
+//! which is what the layout of [`Tables`] keeps short.
 //! What the values are is up to the [`Actions`] the driver is given.
 
-use super::lexer::{Lexed, Mode, Token};
+use super::lexer::{Entry, Lexed, Mode, Token};
 
-/// An entry of [`Tables::actions`]: no action, a syntax error.
-pub const ERROR: u16 = 0;
+/// An entry of a row's actions: no action, a syntax error.
+pub const ERROR: u32 = 0;
 /// The input is a sentence of the grammar.
-pub const ACCEPT: u16 = 1;
-/// Entries from here up are `2 + 2 * state` to shift and go to the
-/// state, and `3 + 2 * production` to reduce by the production.
-pub const FIRST_SHIFT: u16 = 2;
+pub const ACCEPT: u32 = 1;
+/// `SHIFT | row << 2`: consume the token and go to the state whose row
+/// that is.
+pub const SHIFT: u32 = 2;
+/// `REDUCE | production << 2 | length << 18`: reduce by the production,
+/// which pops that many symbols.
+pub const REDUCE: u32 = 3;
+/// A production's index has sixteen bits in a reduce entry, its length
+/// fourteen.
+pub const MAX_PRODUCTIONS: usize = 1 << 16;
+pub const MAX_PRODUCTION_LENGTH: usize = 1 << 14;
 
 /// The tables of a grammar. Generated code holds them as statics.
+///
+/// A parser state is the offset of its row in `rows`, and what one step
+/// needs is in the row or in the entry found there, so that the way
+/// from one state to the next is as few loads as it can be: one for a
+/// shift, three for a reduction. A row is:
+///
+/// - `[0]`: the state's lexer mode;
+/// - `[1 + kind]`: the action on a token of the kind, the end of input
+///   being the kind `terminals`;
+/// - `[2 + terminals + nonterminal]`: the row to go to after a
+///   reduction to the nonterminal (0 for none: nothing goes to row 0).
 #[derive(Debug, Clone, Copy)]
-pub struct Tables<'a> {
-    pub modes: &'a [Mode<'a>],
-    /// The lexer mode of each parser state.
-    pub mode_of_state: &'a [u16],
+pub struct Tables<'a, E = u16> {
+    pub modes: &'a [Mode<'a, E>],
+    pub rows: &'a [u32],
     /// The number of terminals, which is also the kind that stands for
-    /// the end of input. A row of `actions` is one longer.
+    /// the end of input.
     pub terminals: usize,
-    /// `actions[state * (terminals + 1) + kind]`.
-    pub actions: &'a [u16],
     pub nonterminals: usize,
-    /// `gotos[state * nonterminals + nonterminal]`: the state to go to
-    /// after a reduction to the nonterminal.
-    pub gotos: &'a [u16],
-    /// The nonterminal each production reduces to, and how many symbols
-    /// it pops.
+    /// The nonterminal each production reduces to.
     pub production_lhs: &'a [u16],
-    pub production_len: &'a [u16],
-    /// Laid out as `actions`: after the reduction at this entry, lex the
-    /// lookahead again in the new state. Empty when no entry needs it,
-    /// which is the usual case.
+    /// By state and kind (`state * (terminals + 1) + kind`): after the
+    /// reduction at this entry, lex the lookahead again in the new
+    /// state. Empty when no entry needs it, which is the usual case.
     pub relex: &'a [bool],
+}
+
+impl<E> Tables<'_, E> {
+    /// The length of a row.
+    #[inline]
+    pub fn width(&self) -> usize {
+        2 + self.terminals + self.nonterminals
+    }
 }
 
 /// A syntax error: where, in which state, and what was found there.
@@ -56,10 +76,9 @@ pub struct ParseError {
 impl ParseError {
     /// The kinds that would have been accepted, the end of input
     /// included.
-    pub fn expected<'t>(&self, tables: &'t Tables<'_>) -> impl Iterator<Item = u16> + 't {
-        let width = tables.terminals + 1;
-        let row = &tables.actions[self.state as usize * width..][..width];
-        (0..width as u16).filter(move |&kind| row[kind as usize] != ERROR)
+    pub fn expected<'t, E>(&self, tables: &'t Tables<'_, E>) -> impl Iterator<Item = u16> + 't {
+        let row = &tables.rows[self.state as usize * tables.width() + 1..][..tables.terminals + 1];
+        (0..row.len() as u16).filter(move |&kind| row[kind as usize] != ERROR)
     }
 }
 
@@ -97,21 +116,23 @@ impl<'i> Actions<'i> for () {
 /// Parse `input`; the value is that of the start symbol.
 ///
 /// Offsets are `u32`: inputs are limited to 4 GiB.
-pub fn parse<'i, A: Actions<'i>>(
-    tables: &Tables<'_>,
+pub fn parse<'i, A: Actions<'i>, E: Entry>(
+    tables: &Tables<'_, E>,
     input: &'i str,
     actions: &mut A,
 ) -> Result<A::Value, ParseError> {
     let bytes = input.as_bytes();
-    let width = tables.terminals + 1;
-    let mut states: Vec<u16> = Vec::with_capacity(64);
+    let rows = tables.rows;
+    let goto_base = 2 + tables.terminals;
+    let mut states: Vec<u32> = Vec::with_capacity(64);
     let mut spans: Vec<(u32, u32)> = Vec::with_capacity(64);
     let mut values: Vec<A::Value> = Vec::with_capacity(64);
     states.push(0);
     let mut state = 0usize;
     let mut pos = 0u32;
+    let number = |state: usize| (state / tables.width()) as u16;
     loop {
-        let mode = &tables.modes[tables.mode_of_state[state] as usize];
+        let mode = &tables.modes[rows[state] as usize];
         let token = match mode.next(bytes, pos) {
             Lexed::Token(token) => token,
             Lexed::End => Token {
@@ -122,52 +143,54 @@ pub fn parse<'i, A: Actions<'i>>(
             Lexed::Error { at } => {
                 return Err(ParseError {
                     at,
-                    state: state as u16,
+                    state: number(state),
                     found: None,
                 });
             }
         };
         // Reduce while the token says so, then shift it.
         loop {
-            let entry = state * width + token.kind as usize;
-            let action = tables.actions[entry];
-            if action < FIRST_SHIFT {
+            let action = rows[state + 1 + token.kind as usize];
+            if action < SHIFT {
                 if action == ACCEPT {
                     return Ok(values.pop().expect("the start symbol's value"));
                 }
                 return Err(ParseError {
                     at: token.start,
-                    state: state as u16,
+                    state: number(state),
                     found: Some(token.kind),
                 });
             }
-            let index = (action - FIRST_SHIFT) >> 1;
             if action & 1 == 0 {
-                state = index as usize;
-                states.push(index);
+                state = (action >> 2) as usize;
+                states.push(state as u32);
                 spans.push((token.start, token.end));
                 let text = &input[token.start as usize..token.end as usize];
                 values.push(actions.token(token, text));
                 pos = token.end;
                 break;
             }
-            let len = tables.production_len[index as usize] as usize;
+            let production = ((action >> 2) & 0xFFFF) as u16;
+            let len = (action >> 18) as usize;
             let base = values.len() - len;
             let (start, end) = match len {
                 0 => (token.start, token.start),
                 _ => (spans[base].0, spans[spans.len() - 1].1),
             };
-            let value = actions.reduce(index, start, end, values.drain(base..));
+            let value = actions.reduce(production, start, end, values.drain(base..));
             values.push(value);
             spans.truncate(base);
             spans.push((start, end));
             states.truncate(base + 1);
-            let lhs = tables.production_lhs[index as usize] as usize;
-            let next = tables.gotos[states[base] as usize * tables.nonterminals + lhs];
-            states.push(next);
-            state = next as usize;
-            if !tables.relex.is_empty() && tables.relex[entry] {
-                break;
+            let lhs = tables.production_lhs[production as usize] as usize;
+            let reduced_in = state;
+            state = rows[states[base] as usize + goto_base + lhs] as usize;
+            states.push(state as u32);
+            if !tables.relex.is_empty() {
+                let entry = number(reduced_in) as usize * (tables.terminals + 1);
+                if tables.relex[entry + token.kind as usize] {
+                    break;
+                }
             }
         }
     }
@@ -257,7 +280,7 @@ impl<'i> Actions<'i> for TreeBuilder {
 }
 
 /// Parse `input` into its concrete syntax tree.
-pub fn parse_tree(tables: &Tables<'_>, input: &str) -> Result<Tree, ParseError> {
+pub fn parse_tree<E: Entry>(tables: &Tables<'_, E>, input: &str) -> Result<Tree, ParseError> {
     let mut builder = TreeBuilder::default();
     let root = parse(tables, input, &mut builder)?;
     builder.tree.root = root;

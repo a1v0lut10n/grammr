@@ -52,7 +52,7 @@ fn check(text: &str, verbose: bool) -> Result<String, String> {
             "; lexer: {} states, {} classes, {} bytes",
             tables.states(),
             tables.class_count,
-            tables.transitions.len() * 2
+            tables.bytes(!tables.fits_u16())
         )),
         Err(message) => report.push_str(&format!("; no lexer: {message}")),
     }
@@ -65,11 +65,8 @@ fn check(text: &str, verbose: bool) -> Result<String, String> {
             ));
             match Lexer::build(&grammar, &table) {
                 Ok(lexer) => {
-                    let bytes: usize = lexer
-                        .modes
-                        .iter()
-                        .map(|m| m.tables.transitions.len() * 2)
-                        .sum();
+                    let wide = !lexer.modes.iter().all(|m| m.tables.fits_u16());
+                    let bytes: usize = lexer.modes.iter().map(|m| m.tables.bytes(wide)).sum();
                     report.push_str(&format!(
                         "; modes: {}, {bytes} bytes, relex after {} of {} reducing entries",
                         lexer.modes.len(),

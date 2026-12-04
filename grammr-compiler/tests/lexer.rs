@@ -336,8 +336,9 @@ fn word_boundaries_are_ascii() {
 fn the_tables_are_small() {
     for (spec, name) in [(cola(), "cola"), (json(), "json")] {
         let tables = ModeTables::build(&spec).unwrap();
-        let bytes = tables.transitions.len() * 2;
+        let bytes = tables.bytes(false);
+        assert!(tables.fits_u16(), "{name}");
         assert!(tables.states() < 400, "{name}: {} states", tables.states());
-        assert!(bytes < 64 * 1024, "{name}: {bytes} bytes of transitions");
+        assert!(bytes < 64 * 1024, "{name}: {bytes} bytes of tables");
     }
 }
