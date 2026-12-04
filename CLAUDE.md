@@ -45,6 +45,7 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all -- --check
 cargo run --release -p grammr-bench       # the benchmark table (see bench/README.md)
+cargo run --release -p grammr-bench -- --cola-factors   # cola's cost factors on rustemo
 ```
 
 ## Ticket prefix

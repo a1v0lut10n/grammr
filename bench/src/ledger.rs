@@ -300,3 +300,39 @@ checked = {}
         key = c.key,
     );
 }
+
+/// The cola ledger on one line: the same tokens as [`write`] gives for
+/// [`Format::Cola`], separated by nothing, or by one space where two
+/// tokens would otherwise run together. It takes the indentation out of
+/// the comparison with JSON, which is written compactly.
+pub fn write_cola_compact(claims: usize) -> String {
+    let mut out = String::from("claim plural claims:");
+    for c in (0..claims).map(Claim::new) {
+        let _ = write!(
+            out,
+            "{}:title:\"{}\",source:\"{}\",kind:\"{}\",confidence:{},weight:{},verified:{},\
+             author:\"{}\",created:\"{}\",status:\"{}\",domain:\"{}\",score:{},ratio:{},\
+             note:'{}',retracted:{},revision:{} provenance:batch:{},checked:{};;",
+            c.key,
+            c.title,
+            c.source,
+            c.kind,
+            c.confidence,
+            c.weight,
+            c.verified,
+            c.author,
+            c.created,
+            c.status,
+            c.domain,
+            c.score,
+            c.ratio,
+            c.note,
+            c.retracted,
+            c.revision,
+            c.batch,
+            c.checked,
+        );
+    }
+    out.push_str(";\n");
+    out
+}

@@ -4,6 +4,7 @@
 //! data and every parser reads all of it.
 
 use colap::config_model::ConfigValue;
+use grammr_bench::factors;
 use grammr_bench::ledger::{self, Claim, Format};
 use grammr_bench::runner::{self, Options};
 
@@ -78,4 +79,17 @@ fn ledgers_are_deterministic() {
     for format in Format::ALL {
         assert_eq!(ledger::write(format, 50), ledger::write(format, 50));
     }
+}
+
+/// All four generated cola parsers read both cola texts in full, so the
+/// compact text holds the same claims as the indented one.
+#[test]
+fn every_cola_variant_reads_both_texts() {
+    let options = Options {
+        sizes: vec![1, 250],
+        rounds: 1,
+    };
+    let rows = factors::run(&options).expect("all variants read the ledger");
+    // Two texts, two grammars, two builder settings, at two sizes.
+    assert_eq!(rows.len(), 16);
 }

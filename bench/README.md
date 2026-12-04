@@ -7,6 +7,7 @@ parser read the same data?
 cargo run --release -p grammr-bench                      # 1,000 and 10,000 claims, 15 rounds
 cargo run --release -p grammr-bench -- --claims 50000 --rounds 5
 cargo run --release -p grammr-bench -- --json run.json   # also write the measurements
+cargo run --release -p grammr-bench -- --cola-factors    # what cola costs on top of JSON (below)
 cargo test -p grammr-bench                               # the data checks, no timing
 ```
 
@@ -33,6 +34,16 @@ generate these parsers, each gets a row of its own next to rustemo's.
 
 The JSON grammar is `src/rustemo_json/json.rustemo`; `build.rs` generates
 its parser and actions into `OUT_DIR` with rustemo's default settings.
+
+## The cola cost-factor experiment
+
+`--cola-factors` replaces the main table with an experiment: why is cola
+on rustemo slower than JSON on rustemo? It generates colap's grammar
+(`src/rustemo_cola/cola_layout.rustemo`, unchanged) and a copy without the
+`Layout` rule (`cola_ws.rustemo`), each with and without source spans on
+the AST, and reads an indented and a one-line cola text with all four:
+eight rows per size. The row with the rule, spans and indented text is
+colap's configuration and should match the colap row of the main table.
 
 ## How it measures
 
