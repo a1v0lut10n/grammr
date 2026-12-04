@@ -12,11 +12,13 @@
 //! - [`runner`] runs them and reports;
 //! - [`factors`] is a separate experiment: what makes cola on rustemo
 //!   slower than JSON on rustemo;
-//! - [`lexers`] runs grammr's generated lexers on the ledgers.
+//! - [`lexers`] runs grammr's generated lexers on the ledgers;
+//! - [`generated`] runs grammr's generated parsers on them.
 
 #![forbid(unsafe_code)]
 
 pub mod factors;
+pub mod generated;
 pub mod ledger;
 pub mod lexers;
 pub mod parsers;

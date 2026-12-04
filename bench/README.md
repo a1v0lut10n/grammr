@@ -9,6 +9,7 @@ cargo run --release -p grammr-bench -- --claims 50000 --rounds 5
 cargo run --release -p grammr-bench -- --json run.json   # also write the measurements
 cargo run --release -p grammr-bench -- --cola-factors    # what cola costs on top of JSON (below)
 cargo run --release -p grammr-bench -- --lexers          # grammr's generated lexers, tokens only (below)
+cargo run --release -p grammr-bench -- --grammr          # grammr's generated parsers (below)
 cargo test -p grammr-bench                               # the data checks, no timing
 ```
 
@@ -54,6 +55,15 @@ a grammar's terminals in one mode, and includes the emitted tables). It reports 
 no grammr parser yet, so these rows are a floor for one and are not
 comparable with the main table. A pass fails unless it finds exactly the
 number of tokens the ledger holds.
+
+## grammr's parsers
+
+`--grammr` runs the parsers grammr generates for the same two grammars
+(`build.rs` writes one self-contained source file each, included as a
+module). Each is run recognising only and building its concrete syntax
+tree; a tree must hold exactly the tokens the ledger holds. The tree is
+not the typed AST the baselines build, which grammr does not generate
+yet, so these rows are not in the main table.
 
 ## How it measures
 

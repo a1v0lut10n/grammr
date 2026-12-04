@@ -28,6 +28,15 @@ fn grammr_lexer(grammar: &Path, out: &Path) {
     std::fs::write(out, tables.emit()).expect("writable OUT_DIR");
 }
 
+/// Generate a grammr parser for the grammar: one self-contained source
+/// file, tables and runtime.
+fn grammr_parser(grammar: &Path, out: &Path) {
+    let text = std::fs::read_to_string(grammar).expect("readable grammar");
+    let source = grammr_compiler::generate::generate(&text)
+        .unwrap_or_else(|e| panic!("{}: {e}", grammar.display()));
+    std::fs::write(out, source).expect("writable OUT_DIR");
+}
+
 fn main() {
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("set by cargo"));
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("set by cargo"));
@@ -53,6 +62,14 @@ fn main() {
     grammr_lexer(
         &root.join("src/rustemo_json/json.rustemo"),
         &out.join("grammr_json_lexer.rs"),
+    );
+    grammr_parser(
+        &root.join("src/rustemo_cola/cola_layout.rustemo"),
+        &out.join("grammr_cola_parser.rs"),
+    );
+    grammr_parser(
+        &root.join("src/rustemo_json/json.rustemo"),
+        &out.join("grammr_json_parser.rs"),
     );
     for (settings, grammar) in jobs {
         println!("cargo:rerun-if-changed={grammar}");
