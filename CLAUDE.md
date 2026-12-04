@@ -25,7 +25,14 @@ Cargo workspace:
   (`src/lexer.rs`), the LR driver with its tree builder
   (`src/parser.rs`) and the GLR driver with its forest (`src/glr.rs`). **Generated parsers do not link it: they embed a
   copy of these files** (`grammr::SOURCES`), so the files use only
-  `std` and refer to each other through `super`, never `crate`;
+  `std` and refer to each other through `super`, never `crate`.
+  Beside them, not embedded: `src/highlight.rs`, an error-tolerant
+  line lexer of the grammar language for editors
+  (`highlight::line_tokens`, with a `LineState` carried from line to
+  line), as claimr and colap have for their languages; a change to
+  the language's terminals is made there too
+  (`grammr-compiler/tests/highlight.rs` holds it to the generator's
+  reading). Markdown fences of grammar text are tagged `grammr`;
 - `grammr-compiler/` — the generator. So far the grammar front end
   (`src/grammar.rs`: a grammar's text in rustemo's language in, a
   `Grammar` out, notation sugar resolved) and the lexer generator for a

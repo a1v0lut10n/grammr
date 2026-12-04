@@ -11,12 +11,16 @@
 //! the copy to compile elsewhere, the modules use nothing but `std` and
 //! refer to each other through `super`, never through `crate`.
 //!
+//! Beside the runtime, [`highlight`] names the tokens of the grammar
+//! language for editors; it is not part of a generated parser.
+//!
 //! The contract the runtime implements is
 //! `docs/design/2026-12-04-lexer-and-runtime-contract.md`.
 
 #![forbid(unsafe_code)]
 
 pub mod glr;
+pub mod highlight;
 pub mod lexer;
 pub mod parser;
 
