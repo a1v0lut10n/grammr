@@ -7,9 +7,9 @@
 // Dejanović, Apache-2.0 OR MIT). The productions and terminals are
 // unchanged: grammr reads rustemo grammars as they are.
 //
-// This file is a rustemo grammar because grammr is bootstrapped: until
-// grammr can generate parsers, rustemo generates the parser for this
-// language at build time (build.rs). See src/lang/mod.rs.
+// grammr generates the parser of this language from this file, and
+// reads this file with it: parser.rs, checked in, made again by
+// `cargo run -p grammr-compiler --example bootstrap`. See mod.rs.
 
 File: GrammarRule+
     | ImportStm+ GrammarRule+

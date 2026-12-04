@@ -8,9 +8,9 @@
 //! sequences of symbols, with the notation's sugar (`*`, `+`, `?`,
 //! separators, groups, strings written inline) resolved.
 //!
-//! The text is parsed by a rustemo-generated parser for now ([`crate::lang`],
-//! the bootstrap). This module's reader is the only code that sees that
-//! parser's types.
+//! The text is parsed by a parser grammr generated from the grammar of
+//! the language ([`crate::lang`]). This module's reader is the only
+//! code that sees that parser's types.
 //!
 //! Where grammr differs from rustemo 0.9.1 on the same text:
 //!
@@ -21,10 +21,9 @@
 //! - the greedy operators (`*!`, `+!`, `?!`) and `import` are errors
 //!   here; in rustemo the first panic and the second is ignored.
 
-use crate::lang::grammr::GrammrParser;
-use crate::lang::grammr_actions as ast;
+use crate::lang::parser;
+use crate::lang::parser::ast;
 use crate::lexer::{ModeSpec, Recognizer};
-use rustemo::{Parser as _, ValSpan};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
@@ -154,6 +153,23 @@ pub struct Grammar {
     pub layout: Option<usize>,
 }
 
+/// A grammar's layout as the lexer takes it: see [`Grammar::layout`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layout {
+    /// Patterns to skip.
+    pub patterns: Vec<String>,
+    pub nested: Option<NestedLayout>,
+}
+
+/// Layout that nests, by its terminals: what opens and closes it, and
+/// what else may be inside.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NestedLayout {
+    pub open: usize,
+    pub close: usize,
+    pub inside: Vec<usize>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrammarError {
     pub message: String,
@@ -191,10 +207,11 @@ impl GrammarError {
 
 type Result<T> = std::result::Result<T, GrammarError>;
 
-fn span_of<T>(value: &ValSpan<T>) -> Option<Span> {
-    value.span.map(|s| Span {
-        start: s.start.pos as u32,
-        end: s.end.pos as u32,
+/// The span of a node of the syntax tree.
+fn span_of(span: ast::Span) -> Option<Span> {
+    Some(Span {
+        start: span.start,
+        end: span.end,
     })
 }
 
@@ -261,34 +278,44 @@ impl Reader<'_> {
         Err(GrammarError::at(self.source, span, message))
     }
 
+    /// Where a piece of the grammar's text is in it: the syntax tree
+    /// holds a name or a constant as the slice of the source it is.
+    fn at(&self, text: &str) -> Option<Span> {
+        let start = (text.as_ptr() as usize).checked_sub(self.source.as_ptr() as usize)?;
+        (start + text.len() <= self.source.len()).then_some(Span {
+            start: start as u32,
+            end: (start + text.len()) as u32,
+        })
+    }
+
     fn value(&self, value: &ast::ConstVal) -> Result<Value> {
-        Ok(match value {
+        Ok(match *value {
             ast::ConstVal::IntConst(v) => Value::Int(self.int(v)?),
             ast::ConstVal::FloatConst(v) => match v.parse() {
                 Ok(float) => Value::Float(float),
-                Err(_) => return self.error(span_of(v), format!("`{}` is not a number", **v)),
+                Err(_) => return self.error(self.at(v), format!("`{v}` is not a number")),
             },
-            ast::ConstVal::BoolConst(v) => Value::Bool(v.as_str() == "true"),
+            ast::ConstVal::BoolConst(v) => Value::Bool(v == "true"),
             ast::ConstVal::StrConst(v) => Value::Str(unquote(v)),
         })
     }
 
-    fn int<T: std::str::FromStr>(&self, v: &ast::IntConst) -> Result<T> {
+    fn int<T: std::str::FromStr>(&self, v: &str) -> Result<T> {
         match v.parse() {
             Ok(int) => Ok(int),
-            Err(_) => self.error(span_of(v), format!("`{}` is out of range", **v)),
+            Err(_) => self.error(self.at(v), format!("`{v}` is out of range")),
         }
     }
 
-    fn name(&self, kind: &str, name: &ast::Name) -> Result<()> {
-        if self.names.contains_key(name.as_str()) {
+    fn name(&self, kind: &str, name: &str) -> Result<()> {
+        if self.names.contains_key(name) {
             return self.error(
-                span_of(name),
-                format!("{kind} `{}` is defined more than once", **name),
+                self.at(name),
+                format!("{kind} `{name}` is defined more than once"),
             );
         }
-        if matches!(name.as_str(), "EMPTY" | "STOP") {
-            return self.error(span_of(name), format!("`{}` is reserved", **name));
+        if matches!(name, "EMPTY" | "STOP") {
+            return self.error(self.at(name), format!("`{name}` is reserved"));
         }
         Ok(())
     }
@@ -296,15 +323,28 @@ impl Reader<'_> {
     fn terminal(&mut self, rule: &ast::TerminalRule) -> Result<()> {
         use ast::TerminalRule::*;
         let (annotation, name, recognizer, meta) = match rule {
-            C1(r) => (&r.annotation_opt, &r.name, Some(&r.recognizer), None),
-            C2(r) => (&r.annotation_opt, &r.name, None, None),
-            C3(r) => (
-                &r.annotation_opt,
-                &r.name,
-                Some(&r.recognizer),
-                Some(&r.meta),
-            ),
-            C4(r) => (&r.annotation_opt, &r.name, None, Some(&r.meta)),
+            C1 {
+                annotation,
+                name,
+                recognizer,
+                ..
+            } => (annotation, *name, Some(recognizer), None),
+            C2 {
+                annotation, name, ..
+            } => (annotation, *name, None, None),
+            C3 {
+                annotation,
+                name,
+                recognizer,
+                meta,
+                ..
+            } => (annotation, *name, Some(recognizer), Some(meta)),
+            C4 {
+                annotation,
+                name,
+                meta,
+                ..
+            } => (annotation, *name, None, Some(meta)),
         };
         self.name("terminal", name)?;
         let index = self.grammar.terminals.len();
@@ -314,10 +354,10 @@ impl Reader<'_> {
                 let text = unquote(text);
                 if let Some(&other) = self.literals.get(&text) {
                     return self.error(
-                        span_of(name),
+                        self.at(name),
                         format!(
-                            "terminals `{}` and `{}` recognise the same text {text:?}",
-                            self.grammar.terminals[other].name, **name
+                            "terminals `{}` and `{name}` recognise the same text {text:?}",
+                            self.grammar.terminals[other].name
                         ),
                     );
                 }
@@ -337,19 +377,21 @@ impl Reader<'_> {
             finish: None,
             dynamic: false,
             user: BTreeMap::new(),
-            annotation: annotation.as_ref().map(|a| a[1..].to_string()),
-            span: span_of(name).unwrap_or_default(),
+            annotation: annotation.map(|a| a[1..].to_string()),
+            span: self.at(name).unwrap_or_default(),
         };
         let mut metas = Vec::new();
         let mut list = meta;
         while let Some(datas) = list {
             list = match datas {
-                ast::TermMetaDatas::C1(more) => {
-                    metas.push(&more.meta);
-                    Some(&more.metas)
+                ast::TermMetaDatas::C1 {
+                    metas: more, meta, ..
+                } => {
+                    metas.push(meta);
+                    Some(&**more)
                 }
-                ast::TermMetaDatas::C2(last) => {
-                    metas.push(&last.meta);
+                ast::TermMetaDatas::TermMetaData { meta, .. } => {
+                    metas.push(meta);
                     None
                 }
             };
@@ -385,12 +427,14 @@ impl Reader<'_> {
         let mut list = Some(datas);
         while let Some(datas) = list {
             list = match datas {
-                ast::ProdMetaDatas::C1(more) => {
-                    metas.push(&more.meta);
-                    Some(&more.metas)
+                ast::ProdMetaDatas::C1 {
+                    metas: more, meta, ..
+                } => {
+                    metas.push(meta);
+                    Some(&**more)
                 }
-                ast::ProdMetaDatas::C2(last) => {
-                    metas.push(&last.meta);
+                ast::ProdMetaDatas::ProdMetaData { meta, .. } => {
+                    metas.push(meta);
                     None
                 }
             };
@@ -491,68 +535,76 @@ impl Reader<'_> {
         reference: &ast::GrammarSymbolRef,
     ) -> Result<Option<Symbol>> {
         let (symbol, span, operator) = match reference {
-            ast::GrammarSymbolRef::C1(r) => {
-                let (symbol, span) = match &r.gsymbol {
-                    ast::GrammarSymbol::Name(name) if name.as_str() == "EMPTY" => {
-                        if r.repetition_operator_opt.is_some() {
-                            return self.error(span_of(name), "`EMPTY` cannot repeat".into());
+            ast::GrammarSymbolRef::C1 {
+                gsymbol,
+                repetition_operator,
+                ..
+            } => {
+                let (symbol, span) = match *gsymbol {
+                    ast::GrammarSymbol::Name(name) if name == "EMPTY" => {
+                        if repetition_operator.is_some() {
+                            return self.error(self.at(name), "`EMPTY` cannot repeat".into());
                         }
                         return Ok(None);
                     }
-                    ast::GrammarSymbol::Name(name) => match self.names.get(name.as_str()) {
-                        Some(&symbol) => (symbol, span_of(name)),
+                    ast::GrammarSymbol::Name(name) => match self.names.get(name) {
+                        Some(&symbol) => (symbol, self.at(name)),
                         None => {
                             return self.error(
-                                span_of(name),
-                                format!("`{}` is neither a rule nor a terminal", **name),
+                                self.at(name),
+                                format!("`{name}` is neither a rule nor a terminal"),
                             );
                         }
                     },
                     ast::GrammarSymbol::StrConst(text) => match self.literals.get(&unquote(text)) {
-                        Some(&terminal) => (Symbol::Terminal(terminal), span_of(text)),
+                        Some(&terminal) => (Symbol::Terminal(terminal), self.at(text)),
                         None => {
                             return self.error(
-                                span_of(text),
-                                format!(
-                                    "no terminal in the `terminals` section recognises {}",
-                                    **text
-                                ),
+                                self.at(text),
+                                format!("no terminal in the `terminals` section recognises {text}"),
                             );
                         }
                     },
                 };
-                (symbol, span, &r.repetition_operator_opt)
+                (symbol, span, repetition_operator)
             }
-            ast::GrammarSymbolRef::C2(r) => {
+            ast::GrammarSymbolRef::C2 {
+                production_group,
+                repetition_operator,
+                ..
+            } => {
                 self.groups += 1;
                 let name = format!("{}G{}", self.grammar.nonterminals[rule].name, self.groups);
-                let span = span_of(&r.production_group);
+                let span = span_of(production_group.span);
                 let group = self.made(name, span, Origin::Group { rule }, Vec::new())?;
                 self.alternatives(
                     rule,
                     group,
-                    &r.production_group.prod_rule_rhs,
+                    &production_group.prod_rule_rhs,
                     &ProductionMeta::default(),
                 )?;
-                (Symbol::NonTerminal(group), span, &r.repetition_operator_opt)
+                (Symbol::NonTerminal(group), span, repetition_operator)
             }
         };
         let Some(operator) = operator else {
             return Ok(Some(symbol));
         };
-        let separator = match operator.repetition_modifiers_opt.as_deref() {
+        let separator = match operator.repetition_modifiers.as_deref() {
             None => None,
-            Some([name]) => match self.names.get(name.as_str()) {
+            Some(&[name]) => match self.names.get(name) {
                 Some(&separator) => Some(separator),
                 None => {
                     return self.error(
-                        span_of(name),
-                        format!("separator `{}` is neither a rule nor a terminal", **name),
+                        self.at(name),
+                        format!("separator `{name}` is neither a rule nor a terminal"),
                     );
                 }
             },
             Some(_) => {
-                return self.error(span_of(operator), "a repetition takes one separator".into());
+                return self.error(
+                    span_of(operator.span),
+                    "a repetition takes one separator".into(),
+                );
             }
         };
         let base = self.symbol_name(symbol).to_string();
@@ -588,7 +640,7 @@ impl Reader<'_> {
             }
             Optional => {
                 if separator.is_some() {
-                    return self.error(span_of(operator), "`?` takes no separator".into());
+                    return self.error(span_of(operator.span), "`?` takes no separator".into());
                 }
                 self.made(
                     format!("{base}Opt"),
@@ -599,7 +651,7 @@ impl Reader<'_> {
             }
             ZeroOrMoreGreedy | OneOrMoreGreedy | OptionalGreedy => {
                 return self.error(
-                    span_of(operator),
+                    span_of(operator.span),
                     "the greedy operators (`*!`, `+!`, `?!`) are not supported".into(),
                 );
             }
@@ -620,9 +672,11 @@ impl Reader<'_> {
         let mut list = Some(rhs);
         while let Some(rhs) = list {
             list = match rhs {
-                ast::GrammarRuleRHS::C1(more) => {
-                    productions.push(&more.production);
-                    Some(&more.rhs)
+                ast::GrammarRuleRHS::C1 {
+                    rhs, production, ..
+                } => {
+                    productions.push(production);
+                    Some(&**rhs)
                 }
                 ast::GrammarRuleRHS::Production(last) => {
                     productions.push(last);
@@ -633,16 +687,15 @@ impl Reader<'_> {
         for production in productions.into_iter().rev() {
             let (assignments, meta) = match production {
                 ast::Production::Assignment1(assignments) => (assignments, defaults.clone()),
-                ast::Production::C2(with) => (
-                    &with.assignment1,
-                    self.production_meta(defaults.clone(), &with.meta)?,
-                ),
+                ast::Production::C2 {
+                    assignments, meta, ..
+                } => (assignments, self.production_meta(defaults.clone(), meta)?),
             };
             let mut elements = Vec::new();
             for assignment in assignments {
                 let (name, boolean, reference) = match assignment {
-                    ast::Assignment::PlainAssignment(a) => (Some(&a.name), false, &a.gsymref),
-                    ast::Assignment::BoolAssignment(a) => (Some(&a.name), true, &a.gsymref),
+                    ast::Assignment::PlainAssignment(a) => (Some(a.name), false, &a.gsymref),
+                    ast::Assignment::BoolAssignment(a) => (Some(a.name), true, &a.gsymref),
                     ast::Assignment::GrammarSymbolRef(reference) => (None, false, reference),
                 };
                 match self.reference(rule, reference)? {
@@ -653,7 +706,7 @@ impl Reader<'_> {
                     }),
                     None => {
                         if let Some(name) = name {
-                            return self.error(span_of(name), "`EMPTY` cannot be named".into());
+                            return self.error(self.at(name), "`EMPTY` cannot be named".into());
                         }
                     }
                 }
@@ -667,33 +720,54 @@ impl Reader<'_> {
 impl Grammar {
     /// Read a grammar from its text.
     pub fn parse(source: &str) -> Result<Grammar> {
-        let file = GrammrParser::new()
-            .parse(source)
-            .map_err(|error| match error {
-                rustemo::Error::ParseError(error) => {
-                    let span = error.span.map(|s| Span {
-                        start: s.start.pos as u32,
-                        end: s.end.pos as u32,
-                    });
-                    // rustemo's message is several lines, with the position and
-                    // an excerpt; the position is kept apart here.
-                    let message = error
-                        .message
-                        .lines()
-                        .next()
-                        .unwrap_or("syntax error")
-                        .trim();
-                    GrammarError::at(source, span, format!("syntax error: {message}"))
+        let file = parser::ast::parse(source).map_err(|error| {
+            // What was found: the token the parser stopped at, or the
+            // character the lexer did.
+            let rest = &source[error.at as usize..];
+            let found = match rest.chars().next() {
+                None => "the end of the grammar".to_string(),
+                Some(c) => {
+                    let word = |c: char| c.is_alphanumeric() || c == '_';
+                    let end = rest.find(|c: char| !word(c)).unwrap_or(rest.len());
+                    format!("`{}`", &rest[..end.max(c.len_utf8())])
                 }
-                other => GrammarError::at(source, None, other.to_string()),
-            })?;
+            };
+            let expected = parser::expected(&error);
+            let expected = match expected.split_last() {
+                None => String::new(),
+                Some((last, [])) => format!(", expected {last}"),
+                Some((last, others)) => format!(", expected {} or {last}", others.join(", ")),
+            };
+            let span = Span {
+                start: error.at,
+                end: error.at + rest.chars().next().map_or(0, |c| c.len_utf8() as u32),
+            };
+            GrammarError::at(
+                source,
+                Some(span),
+                format!("syntax error: {found}{expected}"),
+            )
+        })?;
         let (no_imports, no_rules, no_terminals) = (Vec::new(), Vec::new(), Vec::new());
         let (imports, rules, terminals) = match &file {
             ast::File::GrammarRule1(rules) => (&no_imports, rules, &no_terminals),
-            ast::File::C2(f) => (&f.import_stm1, &f.grammar_rule1, &no_terminals),
-            ast::File::C3(f) => (&no_imports, &f.grammar_rule1, &f.terminal_rule1),
-            ast::File::C4(f) => (&f.import_stm1, &f.grammar_rule1, &f.terminal_rule1),
-            ast::File::TerminalRule1(terminals) => (&no_imports, &no_rules, terminals),
+            ast::File::C2 {
+                import_stms,
+                grammar_rules,
+                ..
+            } => (import_stms, grammar_rules, &no_terminals),
+            ast::File::C3 {
+                grammar_rules,
+                terminal_rules,
+                ..
+            } => (&no_imports, grammar_rules, terminal_rules),
+            ast::File::C4 {
+                import_stms,
+                grammar_rules,
+                terminal_rules,
+                ..
+            } => (import_stms, grammar_rules, terminal_rules),
+            ast::File::C5(terminals) => (&no_imports, &no_rules, terminals),
         };
         let mut reader = Reader {
             source,
@@ -709,11 +783,8 @@ impl Grammar {
             groups: 0,
         };
         if let Some(import) = imports.first() {
-            let path = match import {
-                ast::ImportStm::C1(i) => &i.path,
-                ast::ImportStm::C2(i) => &i.path,
-            };
-            return reader.error(span_of(path), "`import` is not supported yet".into());
+            let (ast::ImportStm::C1 { path, .. } | ast::ImportStm::C2 { path, .. }) = import;
+            return reader.error(reader.at(path), "`import` is not supported yet".into());
         }
         for terminal in terminals {
             reader.terminal(terminal)?;
@@ -722,8 +793,19 @@ impl Grammar {
         let mut parts = Vec::new();
         for rule in rules {
             let (annotation, name, meta, rhs) = match rule {
-                ast::GrammarRule::C1(r) => (&r.annotation_opt, &r.name, None, &r.rhs),
-                ast::GrammarRule::C2(r) => (&r.annotation_opt, &r.name, Some(&r.meta), &r.rhs),
+                ast::GrammarRule::C1 {
+                    annotation,
+                    name,
+                    rhs,
+                    ..
+                } => (annotation, *name, None, rhs),
+                ast::GrammarRule::C2 {
+                    annotation,
+                    name,
+                    meta,
+                    rhs,
+                    ..
+                } => (annotation, *name, Some(meta), rhs),
             };
             reader.name("rule", name)?;
             let index = reader.grammar.nonterminals.len();
@@ -734,8 +816,8 @@ impl Grammar {
                 name: name.to_string(),
                 origin: Origin::Rule,
                 productions: Vec::new(),
-                annotation: annotation.as_ref().map(|a| a[1..].to_string()),
-                span: span_of(name).unwrap_or_default(),
+                annotation: annotation.map(|a| a[1..].to_string()),
+                span: reader.at(name).unwrap_or_default(),
             });
             parts.push((index, meta, rhs));
         }
@@ -871,6 +953,172 @@ impl Grammar {
                     .collect()
             }
         })
+    }
+
+    /// The `Layout` rule for the lexer modes of a parser: patterns to
+    /// skip, and at most one layout that nests.
+    ///
+    /// A rule may be recursive in one way: `C: Open Inside Close | ...`,
+    /// where `Open` and `Close` are terminals and `Inside` is a
+    /// repetition whose items are terminals or `C` itself (nested
+    /// comments). `C` must then be an item of the layout, not a part
+    /// of one, and its other alternatives single terminals. That is
+    /// not regular; the lexer counts (`grammr::lexer::Nested`).
+    pub fn layout(&self) -> std::result::Result<Layout, GrammarError> {
+        let regular = match self.layout_patterns() {
+            Ok(patterns) => {
+                return Ok(Layout {
+                    patterns,
+                    nested: None,
+                });
+            }
+            Err(error) => error,
+        };
+        let Some(layout) = self.layout else {
+            return Err(regular);
+        };
+        // The recursive rule: the one the regular reading stopped at.
+        let Some(rule) = (0..self.nonterminals.len())
+            .find(|&n| Some(self.nonterminals[n].span) == regular.span && self.reaches(n, n))
+        else {
+            return Err(regular);
+        };
+        let not_that = |what: &str| GrammarError {
+            message: format!(
+                "layout must be regular, or nest as `{0}: Open Inside Close`, the items of \
+                 `Inside` being terminals or `{0}`; {what}",
+                self.nonterminals[rule].name
+            ),
+            span: Some(self.nonterminals[rule].span),
+            line_column: None,
+        };
+        let mut nested: Option<NestedLayout> = None;
+        let mut plain = Vec::new();
+        for &production in &self.nonterminals[rule].productions {
+            let rhs = &self.productions[production].rhs;
+            match rhs.iter().map(|e| e.symbol).collect::<Vec<_>>()[..] {
+                [Symbol::Terminal(t)] => plain.push(t),
+                [Symbol::Terminal(open), inside, Symbol::Terminal(close)] if nested.is_none() => {
+                    let mut items = Vec::new();
+                    if !self.repeated_items(inside, rule, &mut items, &mut Vec::new()) {
+                        return Err(not_that("what is between them is not such a repetition"));
+                    }
+                    nested = Some(NestedLayout {
+                        open,
+                        close,
+                        inside: items,
+                    });
+                }
+                _ => {
+                    return Err(not_that(
+                        "an alternative of it is neither that nor a terminal",
+                    ));
+                }
+            }
+        }
+        let Some(mut nested) = nested else {
+            return Err(regular);
+        };
+        // Inside, the rule itself is one of the items: what opens it
+        // (which the lexer counts) or one of its other alternatives.
+        for &t in &plain {
+            if !nested.inside.contains(&t) {
+                nested.inside.push(t);
+            }
+        }
+        // Around it: the layout's other items, the rule's place taken
+        // by its other alternatives.
+        let mut items = Vec::new();
+        if !self.repeated_items(
+            Symbol::NonTerminal(layout),
+            rule,
+            &mut items,
+            &mut Vec::new(),
+        ) {
+            return Err(not_that(
+                "it must be an item of the layout, not a part of one",
+            ));
+        }
+        let mut patterns = Vec::new();
+        for t in items.into_iter().chain(plain) {
+            let pattern = match self.lexer_terminal(t)?.recognizer {
+                Recognizer::Literal(text) => regex_syntax::escape(&text),
+                Recognizer::Regex(pattern) => pattern,
+            };
+            if !patterns.contains(&pattern) {
+                patterns.push(pattern);
+            }
+        }
+        Ok(Layout {
+            patterns,
+            nested: Some(nested),
+        })
+    }
+
+    /// Does `from` derive something with `to` in it?
+    fn reaches(&self, from: usize, to: usize) -> bool {
+        let mut seen = vec![false; self.nonterminals.len()];
+        let mut todo = vec![from];
+        while let Some(n) = todo.pop() {
+            for &production in &self.nonterminals[n].productions {
+                for element in &self.productions[production].rhs {
+                    if let Symbol::NonTerminal(m) = element.symbol {
+                        if m == to {
+                            return true;
+                        }
+                        if !std::mem::replace(&mut seen[m], true) {
+                            todo.push(m);
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Is `symbol` any number of items, each a terminal or the rule
+    /// `nesting`? The terminals go to `items`.
+    fn repeated_items(
+        &self,
+        symbol: Symbol,
+        nesting: usize,
+        items: &mut Vec<usize>,
+        visiting: &mut Vec<usize>,
+    ) -> bool {
+        let n = match symbol {
+            Symbol::Terminal(t) => {
+                if !items.contains(&t) {
+                    items.push(t);
+                }
+                return true;
+            }
+            Symbol::NonTerminal(n) if n == nesting => return true,
+            Symbol::NonTerminal(n) if visiting.contains(&n) => return false,
+            Symbol::NonTerminal(n) => n,
+        };
+        visiting.push(n);
+        let rule = &self.nonterminals[n];
+        let all = match rule.origin {
+            Origin::OneOrMore {
+                item,
+                separator: None,
+            } => self.repeated_items(item, nesting, items, visiting),
+            Origin::OneOrMore { .. } => false,
+            Origin::ZeroOrMore { one } => {
+                self.repeated_items(Symbol::NonTerminal(one), nesting, items, visiting)
+            }
+            Origin::Optional { item } => self.repeated_items(item, nesting, items, visiting),
+            // Alternatives, each one item.
+            Origin::Rule | Origin::Group { .. } => rule.productions.iter().all(|&production| {
+                match &self.productions[production].rhs[..] {
+                    [] => true,
+                    [one] => self.repeated_items(one.symbol, nesting, items, visiting),
+                    _ => false,
+                }
+            }),
+        };
+        visiting.pop();
+        all
     }
 
     /// What `symbol` derives, as a regular expression; an error if the

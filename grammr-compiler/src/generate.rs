@@ -391,6 +391,14 @@ impl Parser {
             mode.tables
                 .emit_statics(&mut out, &format!("MODE_{i}_"), entry);
         }
+        let nested = self
+            .lexer
+            .modes
+            .iter()
+            .find_map(|m| m.tables.nested.as_deref());
+        if let Some((_, inside)) = nested {
+            inside.emit_statics(&mut out, "NESTED_", entry);
+        }
         let _ = writeln!(
             out,
             "\n/// The lexer modes.\npub static MODES: [runtime::lexer::Mode<'static, {entry}>; {}] = [",

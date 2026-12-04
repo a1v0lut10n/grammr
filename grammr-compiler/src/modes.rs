@@ -25,8 +25,8 @@
 //! and `finish`, which are not one order; modes merged to save tables;
 //! GLR tables).
 
-use crate::grammar::{Grammar, GrammarError};
-use crate::lexer::{DEAD, LexerError, ModeTables, START, Ties};
+use crate::grammar::{Grammar, GrammarError, Layout};
+use crate::lexer::{DEAD, LexerError, ModeTables, Recognizer, START, Ties};
 use crate::table::{Action, Table};
 use grammr::lexer::Lexed;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -195,10 +195,37 @@ impl Lexer {
         // which with ties starts as high as it can.
         let ties = glr.then(|| Ties::new(table.end as u16 + 1));
         let first_layout_kind = match glr {
-            true => u16::MAX - 2 - grammar.layout_patterns().map_or(0, |l| l.len() as u16),
+            // (One more than the patterns: what opens nested layout.)
+            true => u16::MAX - 3 - grammar.layout().map_or(0, |l| l.patterns.len() as u16),
             false => table.end as u16,
         };
-        let layout = grammar.layout_patterns().map_err(ModesError::Grammar)?;
+        let Layout {
+            patterns: mut layout,
+            nested,
+        } = grammar.layout().map_err(ModesError::Grammar)?;
+        // Layout that nests: what opens it is one more pattern to skip,
+        // and what is inside has an automaton of its own, where what
+        // opens is kind 0 and what closes kind 1.
+        let nested = match nested {
+            None => None,
+            Some(nested) => {
+                let mut inside = Vec::new();
+                for &t in [nested.open, nested.close].iter().chain(&nested.inside) {
+                    inside.push(grammar.lexer_terminal(t).map_err(ModesError::Grammar)?);
+                }
+                let names = inside.iter().map(|t| t.name.clone()).collect();
+                let kinds: Vec<_> = (0u16..).zip(&inside).collect();
+                let tables =
+                    ModeTables::build_with_kinds(&kinds, &[], kinds.len() as u16, names, None)
+                        .map_err(ModesError::Lexer)?;
+                let kind = first_layout_kind + layout.len() as u16;
+                layout.push(match &inside[0].recognizer {
+                    Recognizer::Literal(text) => regex_syntax::escape(text),
+                    Recognizer::Regex(pattern) => pattern.clone(),
+                });
+                Some(Box::new((kind, tables)))
+            }
+        };
         let names: Vec<String> = grammar.terminals.iter().map(|t| t.name.clone()).collect();
         let mut modes: Vec<LexerMode> = Vec::new();
         let mut mode_of: HashMap<Vec<usize>, usize> = HashMap::new();
@@ -220,7 +247,7 @@ impl Lexer {
                 .map(|&t| t as u16)
                 .zip(&with_kinds)
                 .collect();
-            let tables = ModeTables::build_with_kinds(
+            let mut tables = ModeTables::build_with_kinds(
                 &with_kinds,
                 &layout,
                 first_layout_kind,
@@ -230,6 +257,7 @@ impl Lexer {
             .map_err(ModesError::Lexer)?;
             mode_of.insert(terminals.clone(), modes.len());
             mode_of_state.push(modes.len());
+            tables.nested = nested.clone();
             modes.push(LexerMode { terminals, tables });
         }
 

@@ -26,7 +26,7 @@
 //! This is one mode over all the terminals given. Choosing modes per
 //! parser state needs the LR automaton and is not here yet.
 
-use grammr::lexer::Mode;
+use grammr::lexer::{Mode, Nested};
 
 /// In [`ModeTables::transitions`], the state every automaton ends in
 /// when no terminal can match any more, and the one it starts in.
@@ -145,6 +145,10 @@ pub struct ModeTables {
     pub first_layout_kind: u16,
     /// The terminals' names, by kind (layout not included).
     pub kind_names: Vec<String>,
+    /// Layout that nests: the layout kind that opens it and the
+    /// automaton of what is inside (`grammr::lexer::Nested`). Set by
+    /// whoever builds the modes of a grammar that has it.
+    pub nested: Option<Box<(u16, ModeTables)>>,
 }
 
 /// The sets of terminals the modes of a GLR parser's lexer found
@@ -428,6 +432,7 @@ impl ModeTables {
             rows: packed,
             first_layout_kind,
             kind_names,
+            nested: None,
         })
     }
 
@@ -443,12 +448,20 @@ impl ModeTables {
             rows: &self.rows,
             start: START as usize * (self.class_count + 2),
             first_layout_kind: self.first_layout_kind,
+            nested: self.nested.as_deref().map(|(kind, inside)| Nested {
+                kind: *kind,
+                classes: &inside.classes,
+                rows: &inside.rows,
+                start: START as usize * (inside.class_count + 2),
+            }),
         }
     }
 
     /// Do the rows fit `u16` entries? (A state is a row offset.)
     pub fn fits_u16(&self) -> bool {
+        let inside = self.nested.as_deref();
         self.rows.len() <= u16::MAX as usize + 1
+            && inside.is_none_or(|(_, inside)| inside.fits_u16())
     }
 
     /// The bytes of the tables as emitted, with `u16` or `u32` rows.
@@ -498,9 +511,19 @@ impl ModeTables {
     pub(crate) fn mode_literal(&self, prefix: &str, lexer: &str) -> String {
         format!(
             "{lexer}::Mode {{ classes: &{prefix}CLASSES, rows: &{prefix}ROWS, start: {}, \
-             first_layout_kind: {} }}",
+             first_layout_kind: {}, nested: {} }}",
             START as usize * (self.class_count + 2),
             self.first_layout_kind,
+            // What is inside is the same for every mode: emitted once,
+            // as `NESTED_CLASSES` and `NESTED_ROWS`.
+            match self.nested.as_deref() {
+                None => "None".to_string(),
+                Some((kind, inside)) => format!(
+                    "Some({lexer}::Nested {{ kind: {kind}, classes: &NESTED_CLASSES, \
+                     rows: &NESTED_ROWS, start: {} }})",
+                    START as usize * (inside.class_count + 2)
+                ),
+            },
         )
     }
 }
