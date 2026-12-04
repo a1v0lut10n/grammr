@@ -1,57 +1,344 @@
 # grammr — a performance-focused LR/GLR parser generator
 
-grammr generates LR and GLR parsers in Rust from an EBNF-style grammar. It
-is based on [Rustemo](https://github.com/igordejanovic/rustemo) and keeps
-its grammar notation as a starting point; what changes is the generated
-code and the runtime underneath it, which are designed for parsing speed.
+grammr generates LR and GLR parsers in Rust from an EBNF-style grammar.
+It is based on [Rustemo](https://github.com/igordejanovic/rustemo) and
+keeps its grammar language; what changes is the code it generates and
+the runtime underneath, which are designed for parsing speed. The
+generator is allowed to be slow. The parsers it emits are not.
 
-**Status: early.** grammr reads a grammar (in rustemo's grammar
-language) and generates an LR parser for it as one self-contained Rust
-source file, with no run-time dependency. The parser builds a typed
-AST inferred from the grammar (text borrowed from the input), a concrete
-syntax tree, or whatever the client's own actions build. For a grammar
-an LR table has conflicts on, ambiguous or not, it generates a GLR
-parser (RNGLR), which runs as an LR parser wherever the grammar leaves
-it one way to go, building as it parses there, and returns the one
-tree of the input or the forest of its trees. Text that several
-terminals match alike is read as each of them. grammr reads grammars (`.grammr` files) with a parser it generates
-itself, from the grammar of its language written in that language. The
-repository also holds the analyses and the
-[design](docs/design/2026-12-04-lexer-and-runtime-contract.md) the work
-follows, and the benchmark harness that judges it; the baseline to beat
-and the first lexer measurements are in
-[docs/reference/benchmarks.md](docs/reference/benchmarks.md).
+> The name is on the wavelength of
+> [claimr](https://github.com/a1v0lut10n/claimr), whose constraint
+> solving is being explored as part of the grammar notation. Grammar
+> files use the `.grammr` extension.
 
-## Direction
+## Features
 
-- **Fast generated parsers.** The generator is allowed to be slow; the
-  parsers it emits are not. See
-  [where Rustemo-generated parsers spend their time](docs/analysis/2026-12-03-rustemo-performance-baseline.md)
-  and the
-  [research landscape](docs/analysis/2026-12-03-parser-performance-research-landscape.md)
-  for LR/GLR optimisation and parallel parsing.
-- **Constraints in the grammar.** An exploration of using
-  [claimr](https://github.com/a1v0lut10n/claimr), a constraint logic
-  programming language, to state disambiguation and performance properties
-  of a grammar and have the generator prove them:
-  [idea note](docs/incubation/2026-12-03-claimr-constraints-in-grammar-notation.md).
+- **LR parsers**: LR(1) tables with Pager-style state merging;
+  conflicts resolved by priorities and associativity in the grammar
+- **GLR parsers** for grammars an LR table has conflicts on, ambiguous
+  or not: a right-nulled GLR parser (RNGLR) that returns the one tree
+  of the input or the forest of its trees
+  ([`docs/design/2026-12-04-glr-parsers.md`](docs/design/2026-12-04-glr-parsers.md)).
+  It runs as an LR parser wherever the grammar leaves it one way to
+  go, and builds as it parses there
+  ([`docs/design/2026-12-04-glr-actions-while-parsing.md`](docs/design/2026-12-04-glr-actions-while-parsing.md))
+- **Self-contained output**: a parser is one Rust source file with no
+  run-time dependency, not even on grammr
+  ([`docs/design/2026-12-04-self-contained-generated-parsers.md`](docs/design/2026-12-04-self-contained-generated-parsers.md))
+- **A typed AST inferred from the grammar**: enums and structs named
+  after rules, productions and assignments, with text borrowed from
+  the input (`&str`) and spans
+  ([`docs/design/2026-12-04-typed-ast-inference.md`](docs/design/2026-12-04-typed-ast-inference.md));
+  or a concrete syntax tree; or whatever your own actions build
+- **A generated lexer with a mode per parser state**: one table-driven
+  automaton recognises every terminal a state can accept at once, so
+  the parser never tries terminals one by one, and the same text can
+  be a keyword in one place and a name in another
+  ([`docs/design/2026-12-04-lexer-and-runtime-contract.md`](docs/design/2026-12-04-lexer-and-runtime-contract.md))
+- **Layout in the grammar**: whitespace and comments are a `Layout`
+  rule, skipped by the lexer; comments that nest are skipped by
+  counting
+- **Lexical ambiguity in GLR**: text that several terminals match
+  alike is read as each of them
+- **Unicode**: terminals and input are UTF-8; `é` and `ö` work in
+  both
+- **Syntax errors with positions**: the offset, what was found and
+  the terminals expected there
+- **Self-hosted**: grammr reads grammars with a parser it generates
+  from [the grammar of its own language](grammr-compiler/src/lang/grammr.grammr)
+  ([`docs/design/2026-12-04-two-stage-build-of-the-front-end.md`](docs/design/2026-12-04-two-stage-build-of-the-front-end.md))
+
+Current status: **early, and not yet published.** The **generator**
+(`grammr-compiler/`) and the **runtime** generated parsers embed
+(`grammr/`) are implemented for LR and GLR. Open: a command-line
+tool (the generator is a library, called from a build script),
+imports between grammar files, readings of different lengths of the
+same text in GLR, and the
+[claimr constraints in the grammar notation](docs/incubation/2026-12-03-claimr-constraints-in-grammar-notation.md)
+the name refers to.
+
+## Grammar
+
+The grammar language is Rustemo's, and the authoritative grammar of it
+is [`grammr-compiler/src/lang/grammr.grammr`](grammr-compiler/src/lang/grammr.grammr),
+written in the language itself. A grammar is rules, then the
+terminals they use:
+
+```
+// A calculator.
+E: left=E '+' right=E {Add, 1, left}
+ | left=E '-' right=E {Sub, 1, left}
+ | left=E '*' right=E {Mul, 2, left}
+ | left=E '/' right=E {Div, 2, left}
+ | '(' E ')' {Paren}
+ | Num;
+
+terminals
+Num: /\d+(\.\d+)?/;
+Plus: '+';
+Minus: '-';
+Star: '*';
+Slash: '/';
+LParen: '(';
+RParen: ')';
+```
+
+- A rule is alternatives separated by `|`. Items can repeat (`Item*`,
+  `Item+`, `Item?`, with a separator as `Item+[Comma]`) and be
+  grouped in parentheses.
+- `name=Item` names a field of the AST; `name?=Item` makes it a
+  `bool`.
+- The braces after an alternative hold its name in the AST (`Add`),
+  its priority (higher binds tighter) and its associativity (`left`,
+  `right`).
+- A terminal is a string or a `/regular expression/`. Where both
+  match at the same place the string wins, however long the regular
+  expression's match; among regular expressions the longest match
+  wins. A parser only looks for the terminals its state can accept.
+- Whitespace is skipped by default. A rule named `Layout` says what
+  else is: comments, usually.
+- `//` starts a comment to the end of the line; `/* ... */` comments
+  nest.
+
+One difference from Rustemo: associativity written on a terminal
+(`left`, `right`) means what it means on a production. In Rustemo
+0.9.1 the two work in opposite directions.
+
+## Example
+
+From the grammar above grammr infers these types, and generates the
+parser that builds them:
+
+```rust
+pub enum E<'i> {
+    Add { span: Span, left: Box<E<'i>>, right: Box<E<'i>> },
+    Sub { span: Span, left: Box<E<'i>>, right: Box<E<'i>> },
+    Mul { span: Span, left: Box<E<'i>>, right: Box<E<'i>> },
+    Div { span: Span, left: Box<E<'i>>, right: Box<E<'i>> },
+    Paren(Box<E<'i>>),
+    Num(&'i str),
+}
+```
+
+With the generated file included as the module `calc`:
+
+```rust
+use calc::ast::E;
+
+fn eval(e: &E) -> f64 {
+    match e {
+        E::Add { left, right, .. } => eval(left) + eval(right),
+        E::Sub { left, right, .. } => eval(left) - eval(right),
+        E::Mul { left, right, .. } => eval(left) * eval(right),
+        E::Div { left, right, .. } => eval(left) / eval(right),
+        E::Paren(inner) => eval(inner),
+        E::Num(text) => text.parse().unwrap(),
+    }
+}
+
+let e = calc::ast::parse("1 + 2 * (3 - 4)").unwrap();
+assert_eq!(eval(&e), -1.0);
+
+let error = calc::ast::parse("1 + * 2").unwrap_err();
+assert_eq!(error.at, 4);
+assert_eq!(calc::expected(&error), ["Num", "LParen"]);
+```
+
+### An ambiguous grammar
+
+Without priorities the grammar is ambiguous, and a GLR parser returns
+every reading:
+
+```
+E: E '+' E | Num;
+
+terminals
+Num: /\d+/;
+Plus: '+';
+```
+
+```rust
+let mut forest = amb::parse_forest("1+2+3").unwrap();
+assert_eq!(forest.solutions(), 2); // (1+2)+3 and 1+(2+3)
+
+let second = amb::ast::build(&mut forest, "1+2+3", 1); // the AST of one reading
+let first = amb::ast::parse("1+2+3").unwrap();         // or the first, without the forest
+```
+
+## Performance
+
+The same generated ledger of 10,000 claims, read as
+[cola](https://github.com/a1v0lut10n/colap) (5.1 MB) and as JSON
+(3.5 MB). Apple M4 Pro, release profile, best of 25 rounds, one
+session:
+
+| Format | Parser | Builds | ms | MB/s |
+|---|---|---|---|---|
+| cola | colap 0.5.0 (generated by Rustemo 0.9.1) | AST | 438.6 | 11.7 |
+| cola | **grammr**, LR | AST | 25.9 | 198.6 |
+| cola | **grammr**, GLR | AST | 32.5 | 158.4 |
+| JSON | Rustemo 0.9.1 (its JSON example grammar) | AST | 152.9 | 23.0 |
+| JSON | **grammr**, LR | AST | 19.7 | 178.4 |
+| JSON | **grammr**, GLR | AST | 22.6 | 156.1 |
+| JSON | `serde_json` | `Value` | 7.4 | 475.9 |
+
+How to read it:
+
+- The grammars are the same files for both generators. grammr's
+  parsers are about 17 times as fast on cola and about 8 times on
+  JSON.
+- The ASTs are not identical work: grammr's borrows its text from
+  the input, Rustemo's default actions copy each piece into a
+  `String`. Both carry spans.
+- Neither grammar has a conflict, so the GLR rows show what the GLR
+  driver costs where an LR parser would do.
+- `serde_json` is a hand-written parser for one format and builds a
+  different tree; it is there as the yardstick, 2.7 times ahead.
+
+The harness is in [`bench/`](bench/README.md); every recorded run, and
+what each change bought, is in
+[`docs/reference/benchmarks.md`](docs/reference/benchmarks.md). Why
+Rustemo's parsers are where they are is in
+[`docs/analysis/2026-12-03-rustemo-performance-baseline.md`](docs/analysis/2026-12-03-rustemo-performance-baseline.md).
+
+## Installation
+
+### Prerequisites
+
+- Rust 1.85 or newer (edition 2024) — install via [rustup](https://rustup.rs/)
+
+### Building from source
+
+grammr is not on crates.io yet.
+
+```bash
+git clone https://github.com/a1v0lut10n/grammr.git
+cd grammr
+cargo build --release
+cargo test
+```
+
+## Usage
+
+The generator is a library. Call it from the `build.rs` of the crate
+that needs the parser:
+
+```toml
+[build-dependencies]
+grammr-compiler = { git = "https://github.com/a1v0lut10n/grammr.git" }
+```
+
+```rust
+// build.rs
+use std::path::PathBuf;
+
+fn main() {
+    println!("cargo:rerun-if-changed=src/calc.grammr");
+    let grammar = std::fs::read_to_string("src/calc.grammr").unwrap();
+    // `generate_glr` for a grammar with conflicts.
+    let parser = match grammr_compiler::generate::generate(&grammar) {
+        Ok(parser) => parser,
+        Err(error) => panic!("src/calc.grammr: {error}"),
+    };
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    std::fs::write(out.join("calc.rs"), parser).unwrap();
+}
+```
+
+```rust
+// src/main.rs
+mod calc {
+    include!(concat!(env!("OUT_DIR"), "/calc.rs"));
+}
+```
+
+The crate itself gets no dependency: the generated file holds its
+tables and a copy of the runtime that runs them.
+
+What a generated parser offers:
+
+| Function | |
+|---|---|
+| `ast::parse(input)` | the typed AST |
+| `parse_tree(input)` | a concrete syntax tree: every token and rule, with spans |
+| `parse(input, &mut actions)` | whatever your `Actions` build from tokens and reductions |
+| `recognize(input)` | nothing: is the input in the language? |
+| `expected(&error)` | the names of the terminals expected where a parse stopped |
+
+A GLR parser has `parse_forest(input)` as well, with
+`forest.solutions()`, `tree(&mut forest, input, index)` and
+`ast::build(&mut forest, input, index)` for one reading of several;
+its `ast::parse` returns the first.
+
+To see what grammr makes of a grammar without generating anything
+(sizes of the lexer and the table, conflicts, lexer modes):
+
+```bash
+cargo run -p grammr-compiler --example check -- path/to/grammar.grammr
+```
+
+```text
+calc.grammr: 7 terminals, 1 nonterminals, 6 productions; lexer: 117 states, 78 classes, 18976 bytes; table: 14 states, 0 conflicts; modes: 3, 18770 bytes, relex after 0 of 32 reducing entries; GLR: 0 entries of several actions
+```
+
+Errors in a grammar are GCC-style, `line:column: message`:
+
+```text
+2:2: syntax error: `;`, expected Terminals, Name, Annotation or end of input
+```
 
 ## Project layout
 
 ```
-grammr/            the runtime (lexer loop, LR driver), which generated parsers embed a copy of
-grammr-compiler/   the generator (grammar front end, lexer modes, LR tables, parser emission)
-bench/             benchmark harness: cola on rustemo against JSON, YAML, TOML
-docs/              analyses, design records, journal (see docs/README.md)
+grammr/
+├── Cargo.toml               # the workspace
+├── grammr/                  # the runtime, which generated parsers embed a copy of
+│   └── src/
+│       ├── lexer.rs         # the lexer loop
+│       ├── parser.rs        # the LR driver and its tree builder
+│       └── glr.rs           # the GLR driver and its forest
+├── grammr-compiler/         # the generator
+│   ├── build.rs             # generates the parser of the grammar language (stage 0)
+│   ├── src/
+│   │   ├── grammar.rs       # a grammar's text in, a Grammar out
+│   │   ├── lexer.rs         # terminals to lexer tables
+│   │   ├── table.rs         # LR(1) tables, conflict resolution
+│   │   ├── modes.rs         # the lexer mode of each parser state
+│   │   ├── ast.rs           # the typed AST and the actions that build it
+│   │   ├── generate.rs      # a parser as one source file
+│   │   └── lang/
+│   │       ├── grammr.grammr    # THE grammar of the language (authoritative)
+│   │       └── stage0.rs        # a generated parser of it, checked in
+│   ├── examples/            # check (what grammr makes of a grammar), bootstrap
+│   └── tests/
+├── bench/                   # the benchmark harness (see bench/README.md)
+└── docs/                    # documentation workflow (see docs/README.md)
+    ├── reference/benchmarks.md
+    └── analysis/  design/  journal/  incubation/
 ```
 
 ## Development
 
 ```bash
-cargo build
+cargo build                                # also generates the parser of the grammar language
 cargo test
 cargo clippy --all-targets -- -D warnings
+cargo fmt --all -- --check
+cargo run --release -p grammr-bench -- --grammr   # grammr's generated parsers, timed
 ```
+
+To change the grammar language: edit
+`grammr-compiler/src/lang/grammr.grammr` and the reader in
+`grammr-compiler/src/grammar.rs`. The build generates the parser
+again; nothing is done by hand.
+
+A change that claims to make parsers faster comes with a measurement
+from the benchmark harness.
+
+Documentation, decision records, and the development journal follow the
+aivolution documentation workflow — see [`docs/README.md`](docs/README.md).
+Branches are named `<type>/GRM-NNNN-short-name`; `docs/NEXT-TICKET` holds
+the next free ticket number.
 
 ## Acknowledgments
 
@@ -69,3 +356,12 @@ Unless you explicitly state otherwise, any contribution intentionally
 submitted for inclusion in this work by you, as defined in the Apache-2.0
 license (Section 5), shall be licensed as above, without any additional
 terms or conditions.
+
+## Contributing
+
+Contributions are welcome — open a Pull Request:
+
+1. Fork the repository
+2. Create your feature branch (`git checkout -b feature/GRM-NNNN-amazing-feature`)
+3. Commit your changes
+4. Push to the branch and open a Pull Request
