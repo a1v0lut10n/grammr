@@ -24,9 +24,11 @@
 
 use grammr::lexer::{DEAD, Mode, START};
 use regex_automata::dfa::{Automaton, StartKind, dense};
+use regex_automata::nfa::thompson;
 use regex_automata::util::primitives::StateID;
 use regex_automata::util::start;
 use regex_automata::{Anchored, MatchKind};
+use regex_syntax::hir::{Hir, HirKind, Look, Repetition};
 use std::collections::HashMap;
 use std::fmt::{self, Write as _};
 
@@ -36,7 +38,8 @@ pub enum Recognizer {
     /// The exact text.
     Literal(String),
     /// A regular expression in the regex crate's syntax, matched at the
-    /// current position. No lookaround, no backreferences.
+    /// current position. No lookaround, no backreferences; `\b` is the
+    /// ASCII word boundary.
     Regex(String),
 }
 
@@ -84,7 +87,7 @@ pub struct ModeSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LexerError {
     /// The pattern is not a regular expression the automaton builder
-    /// accepts (syntax error, lookaround, Unicode word boundary).
+    /// accepts (syntax error, lookaround).
     Pattern { terminal: String, message: String },
     /// The terminal can match the empty string, so it would match
     /// everywhere and consume nothing.
@@ -150,15 +153,37 @@ fn component(name: &str, pattern: &str, rank: u32) -> Result<Component, LexerErr
         .match_kind(MatchKind::LeftmostFirst)
         .start_kind(StartKind::Anchored)
         .minimize(true);
+    let nfa = thompson::Compiler::new()
+        .build_from_hir(&ascii_word_boundaries(&hir))
+        .map_err(|e| error(e.to_string()))?;
     let dfa = dense::Builder::new()
         .configure(config)
-        .build(pattern)
+        .build_from_nfa(&nfa)
         .map_err(|e| error(e.to_string()))?;
     Ok(Component {
         name: name.into(),
         dfa,
         rank,
     })
+}
+
+/// `\b` and `\B` as ASCII word boundaries (design decision 8): the
+/// Unicode ones need the next whole character, which a byte automaton
+/// cannot look at. Character classes stay Unicode.
+fn ascii_word_boundaries(hir: &Hir) -> Hir {
+    let each = |subs: &[Hir]| subs.iter().map(ascii_word_boundaries).collect();
+    match hir.kind() {
+        HirKind::Look(Look::WordUnicode) => Hir::look(Look::WordAscii),
+        HirKind::Look(Look::WordUnicodeNegate) => Hir::look(Look::WordAsciiNegate),
+        HirKind::Repetition(rep) => Hir::repetition(Repetition {
+            sub: Box::new(ascii_word_boundaries(&rep.sub)),
+            ..rep.clone()
+        }),
+        HirKind::Capture(capture) => ascii_word_boundaries(&capture.sub),
+        HirKind::Concat(subs) => Hir::concat(each(subs)),
+        HirKind::Alternation(subs) => Hir::alternation(each(subs)),
+        _ => hir.clone(),
+    }
 }
 
 impl ModeTables {

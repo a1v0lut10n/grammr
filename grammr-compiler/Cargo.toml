@@ -18,7 +18,14 @@ grammr = { path = "../grammr", version = "0.0.0" }
 # emitted as tables, so generated parsers carry no regex engine.
 regex-automata = "0.4"
 regex-syntax = "0.8"
+# Bootstrap only: the runtime of the rustemo-generated parser that reads
+# grammr's grammar language. Goes away with self-hosting.
+rustemo = "=0.9.1"
 
 [dev-dependencies]
 # The reference the generated automata are compared with.
 regex = "1"
+
+[build-dependencies]
+# Bootstrap only: generates the parser of the grammar language.
+rustemo-compiler = "=0.9.1"

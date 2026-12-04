@@ -287,6 +287,8 @@ dependencies = [
  "regex",
  "regex-automata",
  "regex-syntax",
+ "rustemo",
+ "rustemo-compiler",
 ]
 
 [[package]]

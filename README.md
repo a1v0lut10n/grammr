@@ -5,8 +5,10 @@ is based on [Rustemo](https://github.com/igordejanovic/rustemo) and keeps
 its grammar notation as a starting point; what changes is the generated
 code and the runtime underneath it, which are designed for parsing speed.
 
-**Status: early.** grammr can generate a lexer for a set of terminals;
-there is no grammar front end and no parser generator yet. The
+**Status: early.** grammr reads a grammar (in rustemo's grammar
+language) and generates a lexer for its terminals; there is no parser
+generator yet. The grammar reader runs on a rustemo-generated parser as
+a bootstrap, to be replaced by one grammr generates itself. The
 repository also holds the analyses and the
 [design](docs/design/2026-12-04-lexer-and-runtime-contract.md) the work
 follows, and the benchmark harness that judges it; the baseline to beat
@@ -31,7 +33,7 @@ and the first lexer measurements are in
 
 ```
 grammr/            runtime crate for generated parsers (so far: the lexer loop)
-grammr-compiler/   the generator (so far: the single-mode lexer generator)
+grammr-compiler/   the generator (so far: the grammar front end and the single-mode lexer generator)
 bench/             benchmark harness: cola on rustemo against JSON, YAML, TOML
 docs/              analyses, design records, journal (see docs/README.md)
 ```

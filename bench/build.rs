@@ -10,54 +10,21 @@
 //! location information on the AST, into `OUT_DIR/loc` and
 //! `OUT_DIR/plain`.
 
-use grammr_compiler::lexer::{ModeSpec, ModeTables, Terminal};
+use grammr_compiler::grammar::Grammar;
+use grammr_compiler::lexer::ModeTables;
 use rustemo_compiler::Settings;
 use std::path::{Path, PathBuf};
 
-/// The terminals of a rustemo grammar file whose `terminals` section has
-/// one `Name: 'text';`, `Name: "text";` or `Name: /regex/;` per line.
-/// That is all the grammars here need; it is not a reader of the grammar
-/// language, which grammr does not have yet.
-fn terminals(grammar: &Path) -> Vec<Terminal> {
-    let text = std::fs::read_to_string(grammar).expect("readable grammar");
-    let (_, section) = text.split_once("\nterminals").expect("a terminals section");
-    let mut out = Vec::new();
-    for line in section.lines().map(str::trim) {
-        if line.is_empty() || line.starts_with("//") {
-            continue;
-        }
-        let (name, rest) = line.split_once(':').expect("Name: recognizer;");
-        let rest = rest
-            .trim()
-            .strip_suffix(';')
-            .expect("a rule ends in `;`")
-            .trim();
-        let inner = &rest[1..rest.len() - 1];
-        out.push(match rest.as_bytes()[0] {
-            b'\'' | b'"' => Terminal::literal(name.trim(), inner),
-            b'/' => Terminal::regex(name.trim(), &inner.replace("\\/", "/")),
-            other => panic!("{line}: unexpected recognizer start {:?}", other as char),
-        });
-    }
-    out
-}
-
-/// Generate a grammr lexer for the grammar's terminals, all in one mode.
-/// A terminal named `WS` is the grammar's layout, as in colap's `Layout`
-/// rule; a grammar without one gets rustemo's built-in whitespace skipping.
+/// Generate a grammr lexer for the grammar: every terminal its start rule
+/// can reach in one mode, and its `Layout` rule (or, without one,
+/// whitespace) as the lexer's layout.
 fn grammr_lexer(grammar: &Path, out: &Path) {
-    let (layout, terminals): (Vec<_>, Vec<_>) =
-        terminals(grammar).into_iter().partition(|t| t.name == "WS");
-    let layout = match layout.as_slice() {
-        [] => vec![r"\s+".to_string()],
-        [ws] => match &ws.recognizer {
-            grammr_compiler::lexer::Recognizer::Regex(pattern) => vec![pattern.clone()],
-            _ => panic!("WS is not a regex"),
-        },
-        _ => panic!("more than one WS"),
-    };
-    let tables = ModeTables::build(&ModeSpec { terminals, layout })
-        .unwrap_or_else(|e| panic!("{}: {e}", grammar.display()));
+    let fail = |message: String| -> ! { panic!("{}: {message}", grammar.display()) };
+    let text = std::fs::read_to_string(grammar).unwrap_or_else(|e| fail(e.to_string()));
+    let spec = Grammar::parse(&text)
+        .and_then(|grammar| grammar.lexer_mode())
+        .unwrap_or_else(|e| fail(e.to_string()));
+    let tables = ModeTables::build(&spec).unwrap_or_else(|e| fail(e.to_string()));
     std::fs::write(out, tables.emit()).expect("writable OUT_DIR");
 }
 
