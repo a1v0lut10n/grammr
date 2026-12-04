@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Read grammar files and report what grammr makes of each: the size of
-//! the grammar, and of the lexer mode built from its terminals.
+//! the grammar, of the lexer mode built from its terminals, and of its LR
+//! table.
 //!
 //! `cargo run -p grammr-compiler --example check -- FILE.rustemo...`
 
 use grammr_compiler::grammar::Grammar;
 use grammr_compiler::lexer::ModeTables;
+use grammr_compiler::table::{Options, Table};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -50,6 +52,14 @@ fn check(text: &str) -> Result<String, String> {
             tables.transitions.len() * 2
         )),
         Err(message) => report.push_str(&format!("; no lexer: {message}")),
+    }
+    match Table::build(&grammar, &Options::default()) {
+        Ok(table) => report.push_str(&format!(
+            "; table: {} states, {} conflicts",
+            table.states.len(),
+            table.conflicts().len()
+        )),
+        Err(error) => report.push_str(&format!("; no table: {error}")),
     }
     Ok(report)
 }

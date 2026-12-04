@@ -26,3 +26,7 @@ toml = "1"
 [build-dependencies]
 grammr-compiler = { path = "../grammr-compiler" }
 rustemo-compiler = "=0.9.1"
+
+[dev-dependencies]
+# The table builder, to check grammr's tables accept the ledgers.
+grammr-compiler = { path = "../grammr-compiler" }
