@@ -46,6 +46,10 @@ generator is allowed to be slow. The parsers it emits are not.
   alike is read as each of them
 - **Unicode**: terminals and input are UTF-8; `é` and `ö` work in
   both
+- **Highlight tokens** (`grammr::highlight::line_tokens`):
+  error-tolerant, line-based lexing of the grammar language in its
+  own vocabulary, for editors and UIs; the grammar snippets below are
+  fenced as `grammr` for them
 - **Syntax errors with positions**: the offset, what was found and
   the terminals expected there
 - **Self-hosted**: grammr reads grammars with a parser it generates
@@ -67,7 +71,7 @@ is [`grammr-compiler/src/lang/grammr.grammr`](grammr-compiler/src/lang/grammr.gr
 written in the language itself. A grammar is rules, then the
 terminals they use:
 
-```
+```grammr
 // A calculator.
 E: left=E '+' right=E {Add, 1, left}
  | left=E '-' right=E {Sub, 1, left}
@@ -152,7 +156,7 @@ assert_eq!(calc::expected(&error), ["Num", "LParen"]);
 Without priorities the grammar is ambiguous, and a GLR parser returns
 every reading:
 
-```
+```grammr
 E: E '+' E | Num;
 
 terminals
@@ -334,6 +338,7 @@ grammr/
 ├── grammr/                  # the runtime, which generated parsers embed a copy of
 │   └── src/
 │       ├── lexer.rs         # the lexer loop
+│       ├── highlight.rs     # the grammar language's tokens, for editors (not embedded)
 │       ├── parser.rs        # the LR driver and its tree builder
 │       └── glr.rs           # the GLR driver and its forest
 ├── grammr-compiler/         # the generator
