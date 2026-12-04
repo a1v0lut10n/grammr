@@ -93,3 +93,11 @@ fn every_cola_variant_reads_both_texts() {
     // Two texts, two grammars, two builder settings, at two sizes.
     assert_eq!(rows.len(), 16);
 }
+
+/// grammr's generated lexers find exactly the tokens the ledgers hold.
+/// (`run` fails on any other count, or on a position with no token.)
+#[test]
+fn grammr_lexers_find_every_token() {
+    let rows = grammr_bench::lexers::run(&[1, 250], 1).expect("both ledgers lex");
+    assert_eq!(rows.len(), 4);
+}

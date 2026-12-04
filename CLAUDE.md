@@ -15,15 +15,20 @@ grammar notation.
 
 Cargo workspace:
 
-- `grammr/` — the runtime crate generated parsers link against (stub);
-- `grammr-compiler/` — the generator (stub);
+- `grammr/` — the runtime crate generated parsers link against. So far
+  the lexer loop (`src/lexer.rs`), which runs the tables of a lexer mode;
+- `grammr-compiler/` — the generator. So far the lexer generator for a
+  single mode (`src/lexer.rs`): terminals and layout patterns in, tables
+  out, in memory or as Rust source. There is no grammar front end and no
+  parser generator yet;
 - `bench/` — the benchmark harness (`grammr-bench`): one generated ledger
   in cola, JSON, YAML and TOML, read by rustemo-generated parsers (colap
   for cola, rustemo's own JSON example grammar for JSON: the baseline) and
   by the standard parsers of each format. Recorded runs
   live in `docs/reference/benchmarks.md`.
 
-The project is at the analysis stage. Start from
+The accepted design for the lexer and runtime is
+`docs/design/2026-12-04-lexer-and-runtime-contract.md`. For background start from
 `docs/analysis/` (what is slow in rustemo and why; the research landscape)
 and `docs/incubation/` (claimr constraints in the grammar notation).
 
@@ -46,6 +51,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --all -- --check
 cargo run --release -p grammr-bench       # the benchmark table (see bench/README.md)
 cargo run --release -p grammr-bench -- --cola-factors   # cola's cost factors on rustemo
+cargo run --release -p grammr-bench -- --lexers         # grammr's generated lexers, tokens only
 ```
 
 ## Ticket prefix

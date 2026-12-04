@@ -1,25 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! `cargo run --release -p grammr-bench -- [--claims 1000,10000] [--rounds 15] [--json FILE] [--cola-factors]`
+//! `cargo run --release -p grammr-bench -- [--claims 1000,10000] [--rounds 15] [--json FILE] [--cola-factors | --lexers]`
 
 use grammr_bench::factors;
+use grammr_bench::lexers;
 use grammr_bench::runner::{self, Options};
 use std::process::ExitCode;
 
-const USAGE: &str =
-    "usage: grammr-bench [--claims N[,N...]] [--rounds N] [--json FILE] [--cola-factors]";
+const USAGE: &str = "usage: grammr-bench [--claims N[,N...]] [--rounds N] [--json FILE] [--cola-factors | --lexers]";
 
 struct Args {
     options: Options,
     json: Option<String>,
     /// Run the cola cost-factor experiment in place of the main table.
     cola_factors: bool,
+    /// Run grammr's generated lexers in place of the main table.
+    lexers: bool,
 }
 
 fn args() -> Result<Args, String> {
     let mut options = Options::default();
     let mut json = None;
     let mut cola_factors = false;
+    let mut lexers = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg} needs a value\n{USAGE}"));
@@ -35,6 +38,7 @@ fn args() -> Result<Args, String> {
             }
             "--json" => json = Some(value()?),
             "--cola-factors" => cola_factors = true,
+            "--lexers" => lexers = true,
             "-h" | "--help" => return Err(USAGE.into()),
             _ => return Err(format!("unknown argument: {arg}\n{USAGE}")),
         }
@@ -42,13 +46,17 @@ fn args() -> Result<Args, String> {
     if options.sizes.is_empty() || options.sizes.contains(&0) || options.rounds == 0 {
         return Err(format!("sizes and rounds must be positive\n{USAGE}"));
     }
-    if cola_factors && json.is_some() {
+    if cola_factors && lexers {
+        return Err(format!("one experiment at a time\n{USAGE}"));
+    }
+    if (cola_factors || lexers) && json.is_some() {
         return Err(format!("--json goes with the main table only\n{USAGE}"));
     }
     Ok(Args {
         options,
         json,
         cola_factors,
+        lexers,
     })
 }
 
@@ -57,6 +65,7 @@ fn main() -> ExitCode {
         options,
         json,
         cola_factors,
+        lexers,
     } = match args() {
         Ok(args) => args,
         Err(message) => {
@@ -66,6 +75,18 @@ fn main() -> ExitCode {
     };
     if cfg!(debug_assertions) {
         eprintln!("warning: debug build; timings are not meaningful. Use --release.");
+    }
+    if lexers {
+        return match lexers::run(&options.sizes, options.rounds) {
+            Ok(rows) => {
+                print!("{}", lexers::table(&rows));
+                ExitCode::SUCCESS
+            }
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if cola_factors {
         return match factors::run(&options) {

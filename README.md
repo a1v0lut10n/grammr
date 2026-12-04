@@ -5,9 +5,12 @@ is based on [Rustemo](https://github.com/igordejanovic/rustemo) and keeps
 its grammar notation as a starting point; what changes is the generated
 code and the runtime underneath it, which are designed for parsing speed.
 
-**Status: project start.** No parser code yet. The repository holds the
-analyses the design will be built on and the benchmark harness that will
-judge it; the baseline it has to beat is in
+**Status: early.** grammr can generate a lexer for a set of terminals;
+there is no grammar front end and no parser generator yet. The
+repository also holds the analyses and the
+[design](docs/design/2026-12-04-lexer-and-runtime-contract.md) the work
+follows, and the benchmark harness that judges it; the baseline to beat
+and the first lexer measurements are in
 [docs/reference/benchmarks.md](docs/reference/benchmarks.md).
 
 ## Direction
@@ -27,8 +30,8 @@ judge it; the baseline it has to beat is in
 ## Project layout
 
 ```
-grammr/            runtime crate for generated parsers (stub)
-grammr-compiler/   the generator (stub)
+grammr/            runtime crate for generated parsers (so far: the lexer loop)
+grammr-compiler/   the generator (so far: the single-mode lexer generator)
 bench/             benchmark harness: cola on rustemo against JSON, YAML, TOML
 docs/              analyses, design records, journal (see docs/README.md)
 ```

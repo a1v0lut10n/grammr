@@ -2,7 +2,9 @@
 
 //! The grammr parser generator.
 //!
-//! Nothing is implemented yet. The generator itself is not
-//! performance-critical; the parsers it emits are.
+//! The generator itself is not performance-critical; the parsers it emits
+//! are. So far it holds the lexer generator for a single mode ([`lexer`]).
 
 #![forbid(unsafe_code)]
+
+pub mod lexer;
