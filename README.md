@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="static/img/grammr-logo.svg" alt="Grammr logo" width="480">
+</p>
+
 # grammr — a performance-focused LR/GLR parser generator
 
 grammr generates LR and GLR parsers in Rust from an EBNF-style grammar.
