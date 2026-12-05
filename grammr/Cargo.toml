@@ -1,7 +1,6 @@
 [package]
 name = "grammr"
 description = "A performance-focused LR/GLR parser generator: grammars in, self-contained Rust parsers out."
-publish = false
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

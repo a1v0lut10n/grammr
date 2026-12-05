@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="static/img/grammr-logo.svg" alt="Grammr logo" width="480">
+  <img src="https://raw.githubusercontent.com/a1v0lut10n/grammr/main/static/img/grammr-logo.svg" alt="Grammr logo" width="480">
 </p>
 
 # grammr — a performance-focused LR/GLR parser generator
@@ -57,7 +57,7 @@ generator is allowed to be slow. The parsers it emits are not.
   from [the grammar of its own language](grammr/src/lang/grammr.grammr)
   ([`docs/design/2026-12-04-two-stage-build-of-the-front-end.md`](docs/design/2026-12-04-two-stage-build-of-the-front-end.md))
 
-Current status: **early, and not yet published.** The **generator**
+Current status: **early** (0.1.0, the first release). The **generator**
 and the **runtime** generated parsers embed, one crate (`grammr/`),
 are implemented for LR and GLR, with a **command-line
 tool** (`grammr`). Open: imports between grammar files, readings of different lengths of the
@@ -215,9 +215,17 @@ Rustemo's parsers are where they are is in
 
 - Rust 1.85 or newer (edition 2024) — install via [rustup](https://rustup.rs/)
 
-### Building from source
+### Installing
 
-grammr is not on crates.io yet.
+```bash
+cargo install grammr     # the `grammr` command
+```
+
+One crate, [`grammr`](https://crates.io/crates/grammr), is the
+command, the generator as a library and the highlighter. A generated
+parser does not depend on it.
+
+### Building from source
 
 ```bash
 git clone https://github.com/a1v0lut10n/grammr.git
@@ -231,8 +239,6 @@ cargo test
 ### On the command line
 
 ```bash
-cargo install --path grammr            # installs `grammr`
-
 grammr src/calc.grammr                 # writes src/calc.rs beside the grammar
 grammr --glr src/amb.grammr            # a GLR parser, for a grammar with conflicts
 grammr src/                            # every *.grammr file in src/ and below
@@ -285,7 +291,7 @@ without a step by hand:
 
 ```toml
 [build-dependencies]
-grammr = { git = "https://github.com/a1v0lut10n/grammr.git" }
+grammr = "0.1"
 ```
 
 ```rust

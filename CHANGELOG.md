@@ -1,0 +1,65 @@
+# Changelog
+
+All notable changes to grammr are recorded here, newest first. The format
+follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
+follow [Semantic Versioning](https://semver.org/) with the 0.x caveat that
+minor versions may change the generator's interface and what a generated
+parser offers. Each entry names the ticket (`GRM-NNNN`) whose journal entry
+under `docs/journal/` carries the detail, and the design record under
+`docs/design/` that decided it.
+
+## [0.1.0] — 2026-12-05
+
+The first release: an LR and GLR parser generator based on
+[Rustemo](https://github.com/igordejanovic/rustemo), reading its grammar
+language, whose generated parsers are built for speed. On the ledger of
+the benchmark, 10,000 claims, a generated parser builds its AST about
+seventeen times as fast as the Rustemo-generated parser of the same cola
+grammar and about eight times as fast for JSON
+(`docs/reference/benchmarks.md`).
+
+One crate, `grammr`: the generator, the `grammr` command
+(`cargo install grammr`), the runtime generated parsers carry a copy
+of, and the highlighter. The generator is the default feature
+`generator`; without it the crate depends on nothing (GRM-0022;
+`docs/design/2026-12-05-one-crate-generator-as-a-feature.md`).
+
+### Added
+
+- **The grammar front end** (GRM-0007): rustemo's grammar language read
+  into a grammar, its notation sugar resolved; since GRM-0017 by a
+  parser grammr generates of the language's own grammar, in two stages
+  at build time (GRM-0018;
+  `docs/design/2026-12-04-two-stage-build-of-the-front-end.md`).
+- **A generated lexer with a mode per parser state** (GRM-0006,
+  GRM-0009; `docs/design/2026-12-04-lexer-and-runtime-contract.md`):
+  one table-driven automaton for all the terminals a state can accept,
+  layout included. Layout that nests is skipped by counting (GRM-0017).
+- **LR(1) tables** with Pager-style state merging and rustemo's conflict
+  resolution by priority and associativity (GRM-0008). One correction:
+  associativity on a terminal means what it means on a production.
+- **Self-contained generated parsers** (GRM-0010;
+  `docs/design/2026-12-04-self-contained-generated-parsers.md`): one
+  source file, tables and a copy of the runtime, no dependency.
+- **A typed AST inferred from the grammar** (GRM-0012;
+  `docs/design/2026-12-04-typed-ast-inference.md`), text borrowed from
+  the input; a concrete syntax tree; or the client's own actions.
+- **GLR parsers** (GRM-0013; `docs/design/2026-12-04-glr-parsers.md`):
+  right-nulled GLR over a forest, for grammars with conflicts. The
+  driver runs as an LR parser while it has one way to go (GRM-0014) and
+  calls the actions as it parses there (GRM-0015;
+  `docs/design/2026-12-04-glr-actions-while-parsing.md`); text that
+  several terminals match alike is read as each (GRM-0016).
+- **The `grammr` command** (GRM-0019): a parser beside its grammar,
+  `--glr`, `--check`; errors as `file:line:column: error: message`.
+- **The fingerprint of its grammar in every parser** (GRM-0020), for a
+  crate that checks its parser in.
+- **Highlight tokens** (GRM-0021): `grammr::highlight::line_tokens`, an
+  error-tolerant line lexer of the grammar language for editors.
+
+### Not in this release
+
+- Imports between grammar files; they are read and refused.
+- Readings of different lengths of the same text in a GLR parser.
+- Constraints in the grammar notation, solved by claimr
+  (`docs/incubation/2026-12-03-claimr-constraints-in-grammar-notation.md`).
