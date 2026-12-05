@@ -53,6 +53,9 @@ pub enum Associativity {
     Left,
     /// `right`, or its synonym `shift`.
     Right,
+    /// Neither: `a < b < c` is no sentence. Not a word of the braces;
+    /// a `constraints` section says it, as `assoc(Lt, none)`.
+    NonAssociative,
 }
 
 /// The value of a user-defined metadata entry (`{ name: value }`).

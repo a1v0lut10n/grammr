@@ -168,10 +168,28 @@ assoc(P, left) :- production(P, Expr), { P != Neg }.
   otherwise, and a conflict the author never thought about is decided
   by that number.
 - **Associativity** is asked where two priorities are equal, a
-  production against itself included: does `assoc(P, left)` or
-  `assoc(P, right)` follow from the clauses? Facts will do
-  (`assoc(Add, left).`), and so will a rule over the grammar's own
-  facts, `production(P, N)`: the production `P` is of the rule `N`.
+  production against itself included: does `assoc(P, left)`,
+  `assoc(P, right)` or `assoc(P, none)` follow from the clauses?
+  Facts will do (`assoc(Add, left).`), and so will a rule over the
+  grammar's own facts. `none` is neither: with `assoc(Lt, none).`,
+  `1 < 2 < 3` is a syntax error at the second `<`. A terminal
+  associates by the same clauses (`assoc(Plus, left)`), and is asked
+  before the production.
+- **The grammar's own facts** are there for the clauses to use:
+  `rule(N)`, `terminal(T)`, `production(P, N)` (the production `P`
+  is of the rule `N`) and `rhs(P, <A, B, C>)`, the symbols of its
+  right-hand side.
+- **Relations by rule**: every solution of `above(P, Q)` says
+  `prio(P) > prio(Q)`, and every one of `level(P, Q)` that the two
+  are equal. One clause then orders two rules:
+
+  ```text
+  above(P, Q) :- production(P, Product), production(Q, Sum).
+  level(P, Q) :- production(P, R), production(Q, R).
+  ```
+- **A query is a check.** `?- \+ rhs(_, <>).` says that no production
+  is empty. A check that has no solution refuses the grammar, at the
+  check, with claimr's account of what it tried.
 - **A production is called** by its kind (`Add`); by its rule's name,
   if it is the rule's only production; or else by its rule and place,
   quoted: `'Expr#6'`. A kind that two productions have names neither.

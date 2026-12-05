@@ -6,7 +6,7 @@
 #![cfg(feature = "constraints")]
 
 use grammr::grammar::Grammar;
-use grammr::table::{Options, Table, TableError};
+use grammr::table::{Action, Options, Table, TableError};
 
 const TERMINALS: &str = "terminals
 Plus: '+'; Minus: '-'; Star: '*'; Less: '<'; Number: /\\d+/;
@@ -208,15 +208,11 @@ fn what_claimr_refuses_is_refused_where_it_is() {
     let numbered = "Expr '+' Expr {Add, 1}\n    | Expr '*' Expr {Mul, 2}";
     let error = refused(&expressions(numbered, Some("{ prio(Add) > prio(Mul) }.")));
     assert!(error.contains("{ prio('Add') = 1 }.  fact 1:1"), "{error}");
-    // A predicate nothing defines, a query, both sides at once.
+    // A predicate nothing defines, both sides at once.
     assert_eq!(
         refused(&grammar("assoc(P, left) :- binary(P).")),
         "7:1: in the constraints: `binary/1` is called and not defined, in \
          `assoc(P, left) :- binary(P).`"
-    );
-    assert_eq!(
-        refused(&grammar("?- production(P, Expr).")),
-        "7:1: in the constraints: a query has no meaning in a grammar's constraints"
     );
     assert_eq!(
         refused(&grammar("assoc(Add, left). assoc(Add, right).")),
@@ -250,4 +246,157 @@ assoc(P, left) :- production(P, Expr), { P != Neg }.";
             .map(str::to_string)
     };
     assert_ne!(fingerprint(&parser), fingerprint(&other));
+}
+
+/// The terminals named, as the recognizer takes them.
+fn tokens(grammar: &Grammar, names: &str) -> Vec<usize> {
+    let index = |name: &str| grammar.terminals.iter().position(|t| t.name == name);
+    names
+        .split_whitespace()
+        .map(|name| index(name).unwrap_or_else(|| panic!("no terminal {name}")))
+        .collect()
+}
+
+#[test]
+fn a_production_may_associate_neither_way() {
+    let alternatives = "Expr '+' Expr {Add}\n    | Expr '<' Expr {Lt}";
+    let section = "{ prio(Add) > prio(Lt) }.\nassoc(Add, left). assoc(Lt, none).";
+    let (grammar, table) = table(&expressions(alternatives, Some(section)));
+    assert!(table.conflicts().is_empty());
+    let accepts = |names: &str| table.recognize(&grammar, &tokens(&grammar, names)).is_ok();
+    assert!(accepts("Number Less Number"));
+    assert!(accepts("Number Plus Number Less Number Plus Number"));
+    // A comparison of a comparison is no sentence: the second `<` is
+    // where it stops.
+    assert!(!accepts("Number Less Number Less Number"));
+    // With `left` it is one.
+    let (grammar, table) = self::table(&expressions(
+        alternatives,
+        Some(&section.replace("none", "left")),
+    ));
+    let tokens = tokens(&grammar, "Number Less Number Less Number");
+    assert!(table.recognize(&grammar, &tokens).is_ok());
+    // Two ways at once are refused.
+    let both = format!("{section} assoc(Lt, left).");
+    assert_eq!(
+        refused(&expressions(alternatives, Some(&both))),
+        "in the constraints: `Lt` associates both left and none"
+    );
+}
+
+#[test]
+fn a_terminal_associates_by_the_clauses_too() {
+    // Nothing about the productions: the terminals decide, as their
+    // braces would.
+    let alternatives = "Expr '+' Expr {Add}\n    | Expr '*' Expr {Mul}";
+    let section = "{ prio(Add) = prio(Mul) }.\nassoc(T, left) :- terminal(T).";
+    let (_, by_clause) = table(&expressions(alternatives, Some(section)));
+    assert!(by_clause.conflicts().is_empty());
+    let braces = TERMINALS
+        .replace("Plus: '+';", "Plus: '+' {left};")
+        .replace("Star: '*';", "Star: '*' {left};");
+    let text = format!(
+        "Expr: {alternatives}\n    | Number;\n{braces}constraints\n{{ prio(Add) = prio(Mul) }}."
+    );
+    let (_, by_braces) = table(&text);
+    assert_eq!(by_clause.states, by_braces.states);
+    // And the other way it is another table.
+    let (_, right) = table(&expressions(
+        alternatives,
+        Some(&section.replace("left", "right")),
+    ));
+    assert_ne!(right.states, by_clause.states);
+}
+
+#[test]
+fn relations_may_be_given_by_rule() {
+    let text = |section: &str| {
+        format!(
+            "Expr: Sum | Product | Unary | Number;
+Sum: Expr '+' Expr {{Add}} | Expr '-' Expr {{Sub}};
+Product: Expr '*' Expr {{Mul}};
+Unary: '-' Expr {{Neg}};
+{TERMINALS}constraints
+{section}
+"
+        )
+    };
+    // Every production of one rule above every one of another, and
+    // those of one rule level with each other.
+    let by_rule = "above(P, Q) :- production(P, Product), production(Q, Sum).
+above(P, Q) :- production(P, Unary), production(Q, Product).
+level(P, Q) :- production(P, R), production(Q, R).
+assoc(P, left) :- production(P, Sum) ; production(P, Product).";
+    let (_, ruled) = table(&text(by_rule));
+    assert!(
+        ruled.conflicts().is_empty(),
+        "{:#?}",
+        conflicts(&text(by_rule))
+    );
+    let spelt = "{ prio(Mul) > prio(Add), prio(Neg) > prio(Mul), prio(Add) = prio(Sub) }.
+assoc(Add, left). assoc(Sub, left). assoc(Mul, left).";
+    let (_, spelt) = table(&text(spelt));
+    assert_eq!(ruled.states, spelt.states);
+    // What a relation holds of has to be productions, and the
+    // relations together have to be possible.
+    let error = refused(&text("above(P, Q) :- production(P, Product), rule(Q)."));
+    assert_eq!(
+        error,
+        "8:1: in the constraints: `above` holds of `'Expr'`, which is no production"
+    );
+    let error = refused(&text("above(Mul, Add).\nabove(Add, Mul)."));
+    assert!(error.contains("unsatisfiable"), "{error}");
+}
+
+#[test]
+fn a_query_is_a_check_the_grammar_has_to_pass() {
+    let alternatives = "Expr '+' Expr {Add}\n    | Expr '*' Expr {Mul}";
+    let grammar = |section: &str| expressions(alternatives, Some(section));
+    let ordered = "{ prio(Mul) > prio(Add) }.\nassoc(Add, left). assoc(Mul, left).\n";
+    // Checks that hold change nothing.
+    let checks = "binary(P) :- rhs(P, <Expr, _, Expr>).
+?- binary(Add), binary(Mul).
+?- \\+ rhs(_, <>).
+?- rule(Expr), terminal(Plus), production(Mul, Expr).
+?- { prio(Mul) > prio(Add) }.";
+    let (_, checked) = table(&grammar(&format!("{ordered}{checks}")));
+    let (_, plain) = table(&grammar(ordered));
+    assert_eq!(checked.states, plain.states);
+    // One that does not is the grammar refused, where the check is,
+    // with what claimr tried.
+    let error = refused(&grammar(&format!(
+        "{ordered}binary(P) :- rhs(P, <Expr, _, Expr>).\n?- binary('Expr#3')."
+    )));
+    assert!(
+        error
+            .starts_with("10:1: in the constraints: the check does not hold: ?- binary('Expr#3')."),
+        "{error}"
+    );
+    assert!(error.lines().count() > 1, "{error}");
+    // A check is held to the grammar's names like any clause.
+    let error = refused(&grammar("?- production(P, Exp)."));
+    assert!(
+        error.contains("`Exp` is not a terminal, a rule or a production"),
+        "{error}"
+    );
+}
+
+#[test]
+fn non_associativity_leaves_no_action() {
+    let alternatives = "Expr '<' Expr {Lt}";
+    let (grammar, table) = table(&expressions(alternatives, Some("assoc(Lt, none).")));
+    let less = grammar
+        .terminals
+        .iter()
+        .position(|t| t.name == "Less")
+        .unwrap();
+    // The state that has read `Expr < Expr`: nothing on `<`.
+    let complete = table.states.iter().find(|state| {
+        state
+            .actions
+            .iter()
+            .flatten()
+            .any(|a| matches!(a, Action::Reduce(0)))
+    });
+    assert!(complete.expect("a state that reduces Lt").actions[less].is_empty());
 }

@@ -211,6 +211,17 @@ impl Precedence<'_> {
             Precedence::Constraints(order) => order.associativity(p),
         }
     }
+
+    /// Of a terminal; the end of input has none.
+    fn terminal_associativity(&mut self, grammar: &Grammar, t: usize) -> Associativity {
+        if t >= grammar.terminals.len() {
+            return Associativity::None;
+        }
+        match self {
+            Precedence::Numbers(grammar) => grammar.terminals[t].associativity,
+            Precedence::Constraints(order) => order.terminal_associativity(t),
+        }
+    }
 }
 
 impl std::error::Error for TableError {}
@@ -670,7 +681,9 @@ impl Table {
 /// Under a `constraints` section priorities may not be ordered
 /// ([`Precedence`]). Then nothing is higher and nothing is a tie:
 /// associativity is not asked, and the options decide or both stay.
-/// What was not ordered goes to `unordered`.
+/// What was not ordered goes to `unordered`. There a production or a
+/// terminal may also associate neither way: on a tie both the shift
+/// and the reduction go.
 #[allow(clippy::too_many_arguments)]
 fn reduce(
     grammar: &Grammar,
@@ -719,21 +732,28 @@ fn reduce(
                 against
             }
         };
-        let terminal_associativity = grammar
-            .terminals
-            .get(terminal)
-            .map_or(Associativity::None, |t| t.associativity);
-        use Associativity::{Left, None, Right};
+        use Associativity::{Left, NonAssociative, None, Right};
         let associativity = match against_shift {
-            Some(Ordering::Equal) => (precedence.associativity(production), terminal_associativity),
+            Some(Ordering::Equal) => (
+                precedence.associativity(production),
+                precedence.terminal_associativity(grammar, terminal),
+            ),
             _ => (None, None),
         };
+        // `Some(true)`: the reduction wins; `Some(false)`: the shift.
+        let mut neither = false;
         let reduce_wins = match against_shift {
             Some(Ordering::Less) => Some(false),
             Some(Ordering::Greater) => Some(true),
             Some(Ordering::Equal) | Option::None => match associativity {
                 (_, Left) | (Left, None) => Some(true),
                 (_, Right) | (Right, None) => Some(false),
+                // Neither is right: the entry is left without both,
+                // and the terminal is a syntax error here.
+                (_, NonAssociative) | (NonAssociative, None) => {
+                    neither = true;
+                    Some(false)
+                }
                 (None, None) => {
                     let prefer_shift = if p.rhs.is_empty() {
                         options.prefer_shifts_over_empty && !p.nopse
@@ -748,6 +768,9 @@ fn reduce(
                 }
             },
         };
+        if neither {
+            actions.retain(|a| !is_shift(a));
+        }
         match reduce_wins {
             Some(true) => actions.retain(|a| !is_shift(a)),
             Some(false) => reduces = false,
