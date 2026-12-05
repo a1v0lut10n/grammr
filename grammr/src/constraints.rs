@@ -83,6 +83,13 @@
 //! level(P, Q) :- production(P, R), production(Q, R).
 //! ```
 //!
+//! A third says that two productions are not ordered, on purpose:
+//! every solution of `apart(P, Q)` is a pair that does not mix. Where
+//! the two meet, the table is left with no action, as with
+//! `assoc(S, none)`: `a & b == c` is a syntax error, and
+//! `(a & b) == c` is what its author has to write. A pair cannot be
+//! apart and ordered by the constraints.
+//!
 //! # Checks
 //!
 //! A query in the section is a check: it has a solution, or the
@@ -118,6 +125,8 @@ pub struct Order {
     /// The productions a constraint names the priority of: any other
     /// is not ordered with anything.
     constrained: BTreeSet<String>,
+    /// The pairs of productions said to be apart, each both ways.
+    apart: BTreeSet<(String, String)>,
     /// Whether a clause defines `assoc/2`.
     associates: bool,
     compared: HashMap<(usize, usize), Option<Ordering>>,
@@ -296,7 +305,13 @@ impl Order {
         // Relations by rule: every solution of `above(P, Q)` says
         // `prio(P) > prio(Q)`, every one of `level(P, Q)` that the two
         // are equal.
-        for (relation, op) in [("above", RelOp::Gt), ("level", RelOp::Eq)] {
+        let mut apart = BTreeSet::new();
+        let relations = [
+            ("above", Some(RelOp::Gt)),
+            ("level", Some(RelOp::Eq)),
+            ("apart", None),
+        ];
+        for (relation, op) in relations {
             let Some(span) = defined(&clauses, relation) else {
                 continue;
             };
@@ -330,6 +345,22 @@ impl Order {
             if let Some(error) = solutions.error() {
                 return Err(at(span, format!("{}: {error}", query.text())));
             }
+            // Apart is no constraint: it is what the table builder is
+            // told where the constraints order nothing.
+            let Some(op) = op else {
+                for (one, other) in pairs {
+                    if one == other {
+                        let message = format!(
+                            "`{one}` is apart from itself: say `assoc({one}, none)` for a \
+                             production that does not follow itself"
+                        );
+                        return Err(at(span, message));
+                    }
+                    apart.insert((other.clone(), one.clone()));
+                    apart.insert((one, other));
+                }
+                continue;
+            };
             for (above, below) in pairs {
                 // Equality as arithmetic: see `Resolver::constraints`.
                 let (left, right) = match op {
@@ -375,6 +406,7 @@ impl Order {
             names,
             terminals: grammar.terminals.iter().map(|t| t.name.clone()).collect(),
             constrained,
+            apart,
             associates,
             compared: HashMap::new(),
             associativity: HashMap::new(),
@@ -419,7 +451,23 @@ impl Order {
         };
         self.compared.insert((p, q), order);
         self.compared.insert((q, p), order.map(Ordering::reverse));
+        if order.is_some() && self.apart(p, q) {
+            let (p, q) = (&self.names[p], &self.names[q]);
+            self.fail(format!(
+                "in the constraints: `{p}` and `{q}` are apart, and the constraints order them"
+            ));
+        }
         order
+    }
+
+    /// Whether the two productions are said to be apart: a solution of
+    /// `apart(p, q)` or of `apart(q, p)`.
+    pub fn apart(&mut self, p: usize, q: usize) -> bool {
+        // Most grammars say it of nothing.
+        !self.apart.is_empty()
+            && self
+                .apart
+                .contains(&(self.names[p].clone(), self.names[q].clone()))
     }
 
     /// How the production associates: which of `assoc(p, left)`,

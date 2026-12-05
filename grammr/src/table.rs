@@ -212,6 +212,15 @@ impl Precedence<'_> {
         }
     }
 
+    /// Whether the two productions are said not to mix: neither is
+    /// above the other, on purpose. Under a `constraints` section only.
+    fn apart(&mut self, p: usize, q: usize) -> bool {
+        match self {
+            Precedence::Numbers(_) => false,
+            Precedence::Constraints(order) => order.apart(p, q),
+        }
+    }
+
     /// Of a terminal; the end of input has none.
     fn terminal_associativity(&mut self, grammar: &Grammar, t: usize) -> Associativity {
         if t >= grammar.terminals.len() {
@@ -682,8 +691,9 @@ impl Table {
 /// ([`Precedence`]). Then nothing is higher and nothing is a tie:
 /// associativity is not asked, and the options decide or both stay.
 /// What was not ordered goes to `unordered`. There a production or a
-/// terminal may also associate neither way: on a tie both the shift
-/// and the reduction go.
+/// terminal may also associate neither way, and two productions may
+/// be apart, not to mix: in both cases the shift and the reduction
+/// both go, and the terminal is a syntax error in the state.
 #[allow(clippy::too_many_arguments)]
 fn reduce(
     grammar: &Grammar,
@@ -709,6 +719,7 @@ fn reduce(
     if let Some(shift) = actions.iter().copied().find(is_shift) {
         // Against the highest of the productions shifting: below it if
         // below one of them, above it if above them all.
+        let mut apart = false;
         let against_shift = match shift {
             Action::Accept => precedence.compare_unstated(production),
             _ => {
@@ -723,6 +734,9 @@ fn reduce(
                             against = Some(Ordering::Equal)
                         }
                         Some(_) => {}
+                        // Not ordered because they are not to mix
+                        // is an answer, not a question left open.
+                        Option::None if precedence.apart(production, other) => apart = true,
                         Option::None => {
                             unordered.push(other);
                             against = Option::None;
@@ -732,6 +746,9 @@ fn reduce(
                 against
             }
         };
+        // Below one of them is still below. Otherwise, apart from one
+        // of them, neither the shift nor the reduction is right.
+        let apart = apart && against_shift != Some(Ordering::Less);
         use Associativity::{Left, NonAssociative, None, Right};
         let associativity = match against_shift {
             Some(Ordering::Equal) => (
@@ -741,8 +758,9 @@ fn reduce(
             _ => (None, None),
         };
         // `Some(true)`: the reduction wins; `Some(false)`: the shift.
-        let mut neither = false;
+        let mut neither = apart;
         let reduce_wins = match against_shift {
+            _ if apart => Some(false),
             Some(Ordering::Less) => Some(false),
             Some(Ordering::Greater) => Some(true),
             Some(Ordering::Equal) | Option::None => match associativity {
