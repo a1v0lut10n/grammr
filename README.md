@@ -650,6 +650,7 @@ cargo fmt --all -- --check
 cargo test -p grammr --features constraints       # with the `constraints` section
 cargo test -p grammr --no-default-features        # the highlighter and the runtime alone
 cargo run --release -p grammr-bench -- --grammr   # grammr's generated parsers, timed
+cargo run --release -p grammr-bench -- --tables   # what a parse reads of a parser's tables
 ```
 
 To change the grammar language: edit

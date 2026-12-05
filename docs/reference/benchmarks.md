@@ -104,6 +104,63 @@ per-token cost (the 17 times) is the larger prize behind it. It also says
 position tracking should be cheap enough to leave on: colap's users want
 spans and pay a tenth of their parse time for them today.
 
+## What a parse reads of the tables (2026-12-05)
+
+`grammr-bench --tables`, harness at GRM-0026. Apple M4 Pro (first-level
+data cache of 128 KiB on a performance core, 64 KiB on an efficiency
+core, lines of 128 bytes), macOS 27.2.1, rustc 1.100.0, release
+profile, 10,000 claims, best of 25 after one warm-up. The question was
+whether a smaller or denser layout of the tables (rows by displacement,
+fewer lexer modes) has anything to gain.
+
+The third column is not a ledger: claimr 0.9.0's grammar, the largest
+tables at hand with texts to read, on its nineteen example programs one
+after the other, repeated to 2 MB (`--grammar`, `--text`).
+
+| | cola ledger | JSON ledger | claimr examples |
+|---|---:|---:|---:|
+| Bytes of text | 5,140,527 | 3,520,517 | 2,007,322 |
+| Tokens | 720,005 | 760,005 | 503,076 |
+| Tables as they lie, KiB | 53.0 | 89.6 | 136.9 |
+| Lexer modes, of which used | 13, 7 | 11, 5 | 35, 14 |
+| Table reads per token | 36.6 | 24.3 | 27.9 |
+| Read at all, KiB | 15.1 | 8.6 | 48.5 |
+| 90% of the reads in, KiB | 4.9 | 3.6 | 12.2 |
+| 99% of the reads in, KiB | 9.2 | 7.4 | 27.2 |
+| 99.9% of the reads in, KiB | 10.8 | 8.5 | 41.0 |
+| Misses per token, cache of 4 KiB | 9.5142 | 2.1849 | 8.8057 |
+| 8 KiB | 1.0112 | 0.3337 | 5.5936 |
+| 16 KiB | 0.0002 | 0.0001 | 1.2073 |
+| 32 KiB | 0.0002 | 0.0001 | 0.1057 |
+| 64 KiB | 0.0002 | 0.0001 | 0.0008 |
+| Recognising, ns/token | 27.4 | 18.7 | 24.5 |
+| With lexer rows in twice the bytes | +1.9%, +2.9% | +1.1%, +0.8% | +2.3%, −0.0% |
+
+The misses are of a model: a cache that holds only lines of the tables
+and gives up the one read longest ago. The last row is two runs of the
+real driver.
+
+- **A parse reads a small part of the tables.** A sixth to a third of
+  them at all, and 99% of its reads fall in 7 to 27 KiB. The tables
+  that are not read cost nothing: the JSON parser's are the larger and
+  its working set the smaller.
+- **On the ledgers the tables are in the cache.** Past 16 KiB the model
+  misses only on the first read of each line.
+- **Twice the bytes cost between nothing and 3%**, which is within what
+  two runs differ by. An earlier run of the same measurement outside
+  the harness gave +8.7% for claimr; it did not come again in two runs
+  here and is taken for noise.
+- **Nothing here says a denser layout would be faster** on this
+  machine. Of the three ideas the incubation note on constraints lists
+  as integer optimisation, rows by displacement adds a test to every
+  read to save bytes that are in the cache already; numbering terminals
+  for ranges or bitmasks speeds a test the driver does not make; and
+  fewer modes would shrink a working set that fits.
+- **Not measured:** a core with a first-level cache of 32 to 48 KiB,
+  where claimr's 48 KiB would not fit beside the input; a grammar
+  several times claimr's size; and parses that build a tree or an AST,
+  which bring their own traffic to the cache.
+
 ## Ties in a GLR parser's lexer: no cost where there are none (2026-12-04)
 
 `grammr-bench --grammr`, harness at GRM-0016, same machine and

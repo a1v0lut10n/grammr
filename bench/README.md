@@ -10,6 +10,7 @@ cargo run --release -p grammr-bench -- --json run.json   # also write the measur
 cargo run --release -p grammr-bench -- --cola-factors    # what cola costs on top of JSON (below)
 cargo run --release -p grammr-bench -- --lexers          # grammr's generated lexers, tokens only (below)
 cargo run --release -p grammr-bench -- --grammr          # grammr's generated parsers (below)
+cargo run --release -p grammr-bench -- --tables          # what a parse reads of the tables (below)
 cargo test -p grammr-bench                               # the data checks, no timing
 ```
 
@@ -77,6 +78,38 @@ The AST rows are the ones to hold against the rustemo rows of the main
 table, with one difference: grammr's AST borrows its text from the input
 (`&str`), rustemo's default actions copy each into a `String`. Both
 carry spans.
+
+## What a parse reads of the tables
+
+`--tables` asks whether the size of a parser's tables costs anything.
+It builds the tables of the same two grammars in memory, runs the LR
+driver and the lexer loop over a ledger once more (a copy in
+`src/tables.rs` that builds nothing), and notes every read of a table
+by the line of the cache it falls in, the tables lying one after the
+other as a generated parser's statics do. Per ledger it reports:
+
+- the bytes of the tables, and of the lines a parse reads at all; in
+  how many of them 90%, 99% and 99.9% of the reads fall;
+- the misses per token of a cache of 4 to 64 KiB that held nothing but
+  lines of the tables, the line read longest ago going first;
+- the time of the real driver, recognising only, with the lexer's rows
+  as they are emitted (`u16`) and with the same rows in twice the bytes
+  (`u32`).
+
+No counter of the processor is read (on macOS that takes root): the
+misses are of a model, and a floor, since a real cache also holds the
+input, the stacks and what is built. The two times are the measurement
+on the machine itself. The trace must find exactly the tokens the
+ledger holds.
+
+For a grammar that is not one of the two, on a text of its own:
+
+```bash
+cargo run --release -p grammr-bench -- --tables --grammar FILE.grammr --text FILE
+```
+
+Layout that nests is not traced, and a grammar with a `constraints`
+section is refused: the harness builds grammr without that feature.
 
 ## How it measures
 

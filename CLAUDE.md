@@ -134,6 +134,7 @@ cargo run --release -p grammr-bench       # the benchmark table (see bench/READM
 cargo run --release -p grammr-bench -- --cola-factors   # cola's cost factors on rustemo
 cargo run --release -p grammr-bench -- --lexers         # grammr's generated lexers, tokens only
 cargo run --release -p grammr-bench -- --grammr         # grammr's generated parsers
+cargo run --release -p grammr-bench -- --tables         # what a parse reads of a parser's tables
 cargo run -p grammr -- FILE.grammr...           # the command-line tool: FILE.rs beside each grammar
 cargo run -p grammr -- --check FILE.grammr...   # what grammr makes of a grammar, generating nothing
 cargo run -p grammr --example bootstrap        # make the checked-in parser again (seldom needed)
