@@ -276,7 +276,7 @@ dependencies = [
 
 [[package]]
 name = "grammr"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "claimr",
  "regex",
@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "grammr-bench"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "colap",
  "grammr",

@@ -6,8 +6,9 @@
 
 grammr generates LR and GLR parsers in Rust from an EBNF-style grammar.
 It is based on [Rustemo](https://github.com/igordejanovic/rustemo) and
-keeps its grammar language; what changes is the code it generates and
-the runtime underneath, which are designed for parsing speed. The
+starts from its grammar language, which it extends; the code it
+generates and the runtime underneath are its own, designed for
+parsing speed. The
 generator is allowed to be slow. The parsers it emits are not.
 
 > The name is on the wavelength of
@@ -65,7 +66,7 @@ generator is allowed to be slow. The parsers it emits are not.
   from [the grammar of its own language](grammr/src/lang/grammr.grammr)
   ([`docs/design/2026-12-04-two-stage-build-of-the-front-end.md`](docs/design/2026-12-04-two-stage-build-of-the-front-end.md))
 
-Current status: **early** (0.1.0, the first release). The **generator**
+Current status: **early** (0.2.0). The **generator**
 and the **runtime** generated parsers embed, one crate (`grammr/`),
 are implemented for LR and GLR, with a **command-line
 tool** (`grammr`). Open: imports between grammar files, readings of different lengths of the
@@ -75,8 +76,12 @@ grammar than its priorities
 
 ## Grammar
 
-The grammar language is Rustemo's, and the authoritative grammar of it
-is [`grammr/src/lang/grammr.grammr`](grammr/src/lang/grammr.grammr),
+The grammar language started as Rustemo's and is growing from there:
+a Rustemo grammar is a grammr grammar, with the two differences
+noted below, and grammr adds a section of
+[constraints](#constraints). The authoritative grammar of the
+language is
+[`grammr/src/lang/grammr.grammr`](grammr/src/lang/grammr.grammr),
 written in the language itself. A grammar is rules, then the
 terminals they use:
 
@@ -116,9 +121,13 @@ RParen: ')';
 - `//` starts a comment to the end of the line; `/* ... */` comments
   nest.
 
-One difference from Rustemo: associativity written on a terminal
-(`left`, `right`) means what it means on a production. In Rustemo
-0.9.1 the two work in opposite directions.
+Two differences from Rustemo in what a Rustemo grammar means here:
+
+- Associativity written on a terminal (`left`, `right`) means what
+  it means on a production. In Rustemo 0.9.1 the two work in
+  opposite directions.
+- Nothing can be defined by the name `constraints`: the word opens
+  the section below.
 
 ### Constraints
 
@@ -482,12 +491,7 @@ parser does not depend on it.
 The feature `constraints` is off by default: it brings in
 [claimr](https://crates.io/crates/claimr), which a grammar without
 the section has no use for. Without it a grammar that has the
-section is refused, not read without it. The feature is newer than
-0.1.0; until the next release it is installed from the repository:
-
-```bash
-cargo install --git https://github.com/a1v0lut10n/grammr grammr --features constraints
-```
+section is refused, not read without it.
 
 ### Building from source
 
@@ -555,9 +559,9 @@ without a step by hand:
 
 ```toml
 [build-dependencies]
-grammr = "0.1"
-# For a grammar with a `constraints` section (from the release after 0.1.0):
-# grammr = { version = "...", features = ["constraints"] }
+grammr = "0.2"
+# For a grammar with a `constraints` section:
+# grammr = { version = "0.2", features = ["constraints"] }
 ```
 
 ```rust
