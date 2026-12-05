@@ -8,7 +8,16 @@ parser offers. Each entry names the ticket (`GRM-NNNN`) whose journal entry
 under `docs/journal/` carries the detail, and the design record under
 `docs/design/` that decided it.
 
-## [Unreleased]
+## [0.2.0] — 2026-12-05
+
+Constraints in the grammar: a grammar can end in a `constraints`
+section in [claimr](https://github.com/a1v0lut10n/claimr)'s language,
+and conflicts are then decided by what the constraints entail.
+Priorities become relations between productions, a pair nobody
+ordered is reported and not decided by a default, and an order of
+operators can be partial on purpose. The section needs the new
+feature `constraints`, which is off by default; a grammar without
+the section is read, and its parser generated, exactly as by 0.1.0.
 
 ### Added
 
@@ -49,8 +58,7 @@ under `docs/journal/` carries the detail, and the design record under
 
 - **Breaking**: nothing can be defined by the name `constraints` any
   more, as a rule or as a terminal: at the start of one the word opens
-  the section. It can still be referred to nowhere, so a grammar that
-  used the name has to rename it.
+  the section. A grammar that used the name has to rename it.
 - **Breaking** for code that builds or matches the generator's types
   exhaustively: the new fields and variants above.
 

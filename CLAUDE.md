@@ -15,9 +15,10 @@ language, by which conflicts are decided (GRM-0023).
 
 Grammar files have the extension `.grammr`: the command-line tool
 finds them by it in a directory, and reads a file that is named
-whatever its name. The language is still rustemo's, and the bench
-grammars keep `.rustemo` because rustemo, which reads them too,
-insists on it.
+whatever its name. The language started as rustemo's and still reads
+rustemo grammars (but for the word `constraints`, which opens
+grammr's own section); the bench grammars keep `.rustemo` because
+rustemo, which reads them too, insists on it.
 
 Cargo workspace. **One crate, `grammr/`**, holds the generator, the
 command-line tool, the runtime and the highlighter (GRM-0022). The
