@@ -8,6 +8,38 @@ parser offers. Each entry names the ticket (`GRM-NNNN`) whose journal entry
 under `docs/journal/` carries the detail, and the design record under
 `docs/design/` that decided it.
 
+## [Unreleased]
+
+### Added
+
+- **A `constraints` section in the grammar language** (GRM-0023;
+  `docs/design/2026-12-05-constraints-section.md`), behind the new
+  feature `constraints`, off by default. A grammar may end in clauses
+  and constraints about itself in
+  [claimr](https://github.com/a1v0lut10n/claimr)'s language. A
+  production's priority is then an unknown, `prio(P)`, and a conflict
+  is decided by priority only if the constraints entail the order of
+  the two productions; a pair they do not order stays a conflict and
+  is named in its description. Associativity is `assoc(P, left)` or
+  `assoc(P, right)`, as facts or by rules over `production(P, N)`. A
+  capitalised name that is a symbol of the grammar is that symbol.
+  Priorities and associativity in braces are read as constraints and
+  facts, so they mean what they meant.
+- `Grammar::constraints`, `Grammar::production_names`,
+  `Production::priority_stated`, `Table::unordered`,
+  `TableError::Constraints`, and the module `grammr::constraints`.
+- The highlighter reads the section: `constraints` is a keyword, and
+  what follows is named as claimr (`TokenKind::Atom` is new).
+
+### Changed
+
+- **Breaking**: nothing can be defined by the name `constraints` any
+  more, as a rule or as a terminal: at the start of one the word opens
+  the section. It can still be referred to nowhere, so a grammar that
+  used the name has to rename it.
+- **Breaking** for code that builds or matches the generator's types
+  exhaustively: the new fields and variants above.
+
 ## [0.1.0] — 2026-12-05
 
 The first release: an LR and GLR parser generator based on

@@ -5,17 +5,23 @@
 // Adapted from rustemo's grammar of its own language
 // (rustemo-compiler/src/lang/rustemo.rustemo, Copyright 2022 Igor
 // Dejanović, Apache-2.0 OR MIT). The productions and terminals are
-// unchanged: grammr reads rustemo grammars as they are.
+// rustemo's, so grammr reads rustemo grammars as they are; the
+// `constraints` section is grammr's.
 //
 // grammr generates the parser of this language from this file when it
 // is built, and reads this file with the parser of an earlier build,
 // checked in as stage0.rs. See build.rs and mod.rs.
 
-File: GrammarRule+
-    | ImportStm+ GrammarRule+
-    | GrammarRule+ 'terminals' TerminalRule+
-    | ImportStm+ GrammarRule+ 'terminals' TerminalRule+
-    | 'terminals' TerminalRule+;
+File: GrammarRule+ constraints=ConstraintSection?
+    | ImportStm+ GrammarRule+ constraints=ConstraintSection?
+    | GrammarRule+ 'terminals' TerminalRule+ constraints=ConstraintSection?
+    | ImportStm+ GrammarRule+ 'terminals' TerminalRule+ constraints=ConstraintSection?
+    | 'terminals' TerminalRule+ constraints=ConstraintSection?;
+
+// The last section: clauses and constraints about the grammar, in
+// claimr's language, to the end of the file. grammr hands the text to
+// claimr and reads none of it itself.
+ConstraintSection: 'constraints' text=ClaimrText?;
 
 ImportStm: 'import' path=StrConst
          | 'import' path=StrConst 'as' Name;
@@ -82,6 +88,7 @@ Cornc: Comment | NotComment | WS;
 terminals
 
 Terminals: 'terminals';
+Constraints: 'constraints';
 Import: 'import';
 As: 'as';
 Colon: ':';
@@ -121,6 +128,7 @@ FloatConst: /[+-]?[0-9]+[.][0-9]*([e][+-]?[0-9]+)?/;
 BoolConst: /true|false/;
 StrConst: /(?s)(^'[^'\\]*(?:\\.[^'\\]*)*')|(^"[^"\\]*(?:\\.[^"\\]*)*")/;
 Annotation: /@[a-zA-Z0-9_]+/;
+ClaimrText: /(?s).+/;
 WS: /\s+/;
 CommentLine: /\/\/.*/;
 NotComment: /((\*[^\/])|[^\s*\/]|\/[^\*])+/;

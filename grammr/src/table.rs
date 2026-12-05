@@ -21,7 +21,9 @@
 //! (design decision 1), and the one mode over all terminals that the
 //! lexer generator has so far is a stage on the way there, not the plan.
 
-use crate::grammar::{Associativity, DEFAULT_PRIORITY, Grammar, Symbol};
+use crate::constraints::Order;
+use crate::grammar::{Associativity, DEFAULT_PRIORITY, Grammar, GrammarError, Symbol};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt;
 
@@ -127,6 +129,20 @@ pub struct Table {
     /// The production index that stands for `S': Start`: one past the
     /// grammar's productions.
     pub augmented: usize,
+    /// Under a `constraints` section: where two productions met whose
+    /// priorities the constraints do not order. Whether a conflict is
+    /// left there is for [`Table::conflicts`] to say.
+    pub unordered: Vec<Unordered>,
+}
+
+/// Two productions the constraints do not order, and the entry of the
+/// table that asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Unordered {
+    pub state: usize,
+    pub terminal: usize,
+    /// The production to reduce by, and the one it met.
+    pub productions: (usize, usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,11 +156,60 @@ pub struct Conflict {
 pub enum TableError {
     /// The grammar has terminals or layout only.
     NoStartRule,
+    /// The `constraints` section cannot be decided by: it is not
+    /// claimr, it contradicts itself, or this grammr was built without
+    /// the feature `constraints`.
+    Constraints(GrammarError),
 }
 
 impl fmt::Display for TableError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the grammar has no start rule")
+        match self {
+            TableError::NoStartRule => f.write_str("the grammar has no start rule"),
+            TableError::Constraints(error) => error.fmt(f),
+        }
+    }
+}
+
+/// How the priorities of two productions compare, and how a production
+/// associates: by the numbers and words in the grammar's braces, or,
+/// for a grammar with a `constraints` section, by what that section
+/// entails. There a priority is known against another only if the
+/// constraints say so: no number is assumed for a production that
+/// states none.
+enum Precedence<'g> {
+    Numbers(&'g Grammar),
+    Constraints(Box<Order>),
+}
+
+impl Precedence<'_> {
+    /// `None`: not ordered.
+    fn compare(&mut self, p: usize, q: usize) -> Option<Ordering> {
+        match self {
+            Precedence::Numbers(grammar) => {
+                let priority = |p: usize| grammar.productions[p].priority;
+                Some(priority(p).cmp(&priority(q)))
+            }
+            Precedence::Constraints(order) => order.compare(p, q),
+        }
+    }
+
+    /// Against accepting, which has the priority of a production that
+    /// states none.
+    fn compare_unstated(&mut self, p: usize) -> Option<Ordering> {
+        match self {
+            Precedence::Numbers(grammar) => {
+                Some(grammar.productions[p].priority.cmp(&DEFAULT_PRIORITY))
+            }
+            Precedence::Constraints(_) => None,
+        }
+    }
+
+    fn associativity(&mut self, p: usize) -> Associativity {
+        match self {
+            Precedence::Numbers(grammar) => grammar.productions[p].associativity,
+            Precedence::Constraints(order) => order.associativity(p),
+        }
     }
 }
 
@@ -180,13 +245,6 @@ impl Builder<'_> {
         }
         let production = &self.grammar.productions[production];
         production.rhs.iter().map(|e| e.symbol).collect()
-    }
-
-    fn priority(&self, production: usize) -> u32 {
-        match self.grammar.productions.get(production) {
-            Some(production) => production.priority,
-            None => DEFAULT_PRIORITY,
-        }
     }
 
     fn sets(&mut self) {
@@ -323,6 +381,13 @@ impl Table {
         };
         builder.sets();
         let builder = builder;
+        let mut precedence = match &grammar.constraints {
+            None => Precedence::Numbers(grammar),
+            Some(_) => Precedence::Constraints(Box::new(
+                Order::new(grammar).map_err(TableError::Constraints)?,
+            )),
+        };
+        let mut unordered = BTreeSet::new();
 
         // The automaton. A state's lookaheads can grow after it is made,
         // when another kernel merges into it; it is then done again, and
@@ -402,16 +467,15 @@ impl Table {
                     Symbol::NonTerminal(n) => gotos[n] = Some(number[target]),
                 }
             }
-            // A terminal's priority when shifted here: the highest of the
-            // productions it would be shifted in.
-            let mut shift_priority: BTreeMap<usize, u32> = BTreeMap::new();
+            // The productions a terminal would be shifted in here: its
+            // priority when shifted is the highest of theirs.
+            let mut shifting: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
             for &(production, dot) in closure.keys() {
                 if let Some(&Symbol::Terminal(t)) = builder.rhs(production).get(dot) {
-                    let priority = builder.priority(production);
-                    let entry = shift_priority.entry(t).or_insert(priority);
-                    *entry = (*entry).max(priority);
+                    shifting.entry(t).or_default().insert(production);
                 }
             }
+            let none = BTreeSet::new();
             for (&(production, dot), lookaheads) in &closure {
                 let rhs = builder.rhs(production);
                 let complete = dot == rhs.len();
@@ -438,15 +502,22 @@ impl Table {
                     continue;
                 };
                 for &terminal in lookaheads {
-                    let priority = shift_priority.get(&terminal).copied();
+                    let mut not_ordered = Vec::new();
                     reduce(
                         grammar,
                         options,
+                        &mut precedence,
                         &mut actions[terminal],
                         (new, production),
                         terminal,
-                        priority,
+                        shifting.get(&terminal).unwrap_or(&none),
+                        &mut not_ordered,
                     );
+                    unordered.extend(not_ordered.into_iter().map(|other| Unordered {
+                        state: states.len(),
+                        terminal,
+                        productions: (production, other),
+                    }));
                 }
             }
             states.push(State {
@@ -455,10 +526,14 @@ impl Table {
                 gotos,
             });
         }
+        if let Precedence::Constraints(order) = precedence {
+            order.finish().map_err(TableError::Constraints)?;
+        }
         Ok(Table {
             states,
             end: builder.end,
             augmented: builder.augmented,
+            unordered: unordered.into_iter().collect(),
         })
     }
 
@@ -513,6 +588,25 @@ impl Table {
             }
             out.push_str(if dot == p.rhs.len() { " .]" } else { "]" });
         }
+        let here = |u: &&Unordered| u.state == conflict.state && u.terminal == conflict.terminal;
+        // As the section would write them: quoted, if not a plain name.
+        let quoted = |name: String| match name.contains('#') {
+            true => format!("'{name}'"),
+            false => name,
+        };
+        let names: Vec<String> = grammar.production_names().into_iter().map(quoted).collect();
+        let mut pairs: Vec<String> = Vec::new();
+        for &Unordered { productions, .. } in self.unordered.iter().filter(here) {
+            let (p, q) = (&names[productions.0], &names[productions.1]);
+            let pair = format!("`prio({p})` and `prio({q})`");
+            if !pairs.contains(&pair) {
+                pairs.push(pair);
+            }
+        }
+        if !pairs.is_empty() {
+            out.push_str("; the constraints do not order ");
+            out.push_str(&pairs.join(", "));
+        }
         out
     }
 
@@ -553,8 +647,9 @@ impl Table {
 }
 
 /// Add the reduction by `production` on `terminal` to the entry, or
-/// resolve the conflict it makes with what is there. `shift_priority` is
-/// the terminal's priority if the state shifts it.
+/// resolve the conflict it makes with what is there. `shifting` are the
+/// productions the terminal would be shifted in, if the state shifts
+/// it: its priority when shifted is the highest of theirs.
 ///
 /// rustemo's rules, in its order, with one correction (below):
 ///
@@ -571,13 +666,21 @@ impl Table {
 /// other way round from a production's (a terminal marked `right` or
 /// `shift` makes the reduction win). Here the words mean the same on
 /// both.
+///
+/// Under a `constraints` section priorities may not be ordered
+/// ([`Precedence`]). Then nothing is higher and nothing is a tie:
+/// associativity is not asked, and the options decide or both stay.
+/// What was not ordered goes to `unordered`.
+#[allow(clippy::too_many_arguments)]
 fn reduce(
     grammar: &Grammar,
     options: &Options,
+    precedence: &mut Precedence,
     actions: &mut Vec<Action>,
     (new, production): (Action, usize),
     terminal: usize,
-    shift_priority: Option<u32>,
+    shifting: &BTreeSet<usize>,
+    unordered: &mut Vec<usize>,
 ) {
     let reduction = |a: &Action| match *a {
         Action::Reduce(production) | Action::ReduceNulled { production, .. } => Some(production),
@@ -591,19 +694,44 @@ fn reduce(
     let is_shift = |a: &Action| matches!(a, Action::Shift(_) | Action::Accept);
     let mut reduces = true;
     if let Some(shift) = actions.iter().copied().find(is_shift) {
-        let shift_priority = match shift {
-            Action::Accept => DEFAULT_PRIORITY,
-            _ => shift_priority.expect("a shifted terminal has a priority"),
+        // Against the highest of the productions shifting: below it if
+        // below one of them, above it if above them all.
+        let against_shift = match shift {
+            Action::Accept => precedence.compare_unstated(production),
+            _ => {
+                let mut against = Some(Ordering::Greater);
+                for &other in shifting {
+                    match precedence.compare(production, other) {
+                        Some(Ordering::Less) => {
+                            against = Some(Ordering::Less);
+                            break;
+                        }
+                        Some(Ordering::Equal) if against.is_some() => {
+                            against = Some(Ordering::Equal)
+                        }
+                        Some(_) => {}
+                        Option::None => {
+                            unordered.push(other);
+                            against = Option::None;
+                        }
+                    }
+                }
+                against
+            }
         };
         let terminal_associativity = grammar
             .terminals
             .get(terminal)
             .map_or(Associativity::None, |t| t.associativity);
         use Associativity::{Left, None, Right};
-        let reduce_wins = match p.priority.cmp(&shift_priority) {
-            std::cmp::Ordering::Less => Some(false),
-            std::cmp::Ordering::Greater => Some(true),
-            std::cmp::Ordering::Equal => match (p.associativity, terminal_associativity) {
+        let associativity = match against_shift {
+            Some(Ordering::Equal) => (precedence.associativity(production), terminal_associativity),
+            _ => (None, None),
+        };
+        let reduce_wins = match against_shift {
+            Some(Ordering::Less) => Some(false),
+            Some(Ordering::Greater) => Some(true),
+            Some(Ordering::Equal) | Option::None => match associativity {
                 (_, Left) | (Left, None) => Some(true),
                 (_, Right) | (Right, None) => Some(false),
                 (None, None) => {
@@ -629,15 +757,22 @@ fn reduce(
     if !reduces {
         return;
     }
-    let others: Vec<u32> = actions
+    let others: Vec<usize> = actions.iter().filter_map(reduction).collect();
+    let against: Vec<Option<Ordering>> = others
         .iter()
-        .filter_map(|a| reduction(a).map(|other| grammar.productions[other].priority))
+        .map(|&other| {
+            let against = precedence.compare(production, other);
+            if against.is_none() {
+                unordered.push(other);
+            }
+            against
+        })
         .collect();
     if others.is_empty() {
         actions.push(new);
-    } else if others.iter().all(|&other| p.priority < other) {
+    } else if against.iter().all(|&a| a == Some(Ordering::Less)) {
         // Below every reduction that is there: dropped.
-    } else if others.iter().all(|&other| p.priority > other) {
+    } else if against.iter().all(|&a| a == Some(Ordering::Greater)) {
         actions.retain(|a| reduction(a).is_none());
         actions.push(new);
     } else if options.prefer_non_empty_reductions {

@@ -42,7 +42,10 @@ Options:
   -V, --version        Print the version
 
 A parser goes beside its grammar unless told otherwise: calc.grammr
-makes calc.rs. A file that grammr did not generate is never overwritten.";
+makes calc.rs. A file that grammr did not generate is never overwritten.
+
+A grammar with a `constraints` section needs grammr built with the
+feature of that name: cargo install grammr --features constraints";
 
 /// The line every generated parser starts with (after a licence line,
 /// if someone gave it one): what tells a file that may be overwritten.

@@ -24,6 +24,11 @@
 //! assert_eq!(kinds[14], ("left", TokenKind::Modifier));
 //! ```
 //!
+//! After `constraints` a grammar goes on in claimr's language to its
+//! end. Its tokens are named in the same vocabulary, as far as a line
+//! lexer that knows no grammar can: a capitalised name there is a
+//! [`TokenKind::Name`], a symbol of the grammar or a variable.
+//!
 //! Nothing here is part of a generated parser: the module is not among
 //! [`crate::runtime::SOURCES`].
 
@@ -39,23 +44,31 @@ pub struct LineState {
     /// Inside a rule or a terminal: its name has been seen, its `;`
     /// has not.
     inside: bool,
+    /// After `constraints`: claimr's language, to the end.
+    constraints: bool,
 }
 
 /// What a span is, in the vocabulary of the grammar language.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TokenKind {
-    /// `// …` to the end of the line, or `/* … */`, which nests.
+    /// `// …` to the end of the line, or `/* … */`, which nests. In
+    /// the constraints, `% …` to the end of the line.
     Comment,
-    /// `terminals`, `import`, `as`.
+    /// `terminals`, `constraints`, `import`, `as`.
     Keyword,
     /// The name of the rule or terminal being defined: `Expr` in
     /// `Expr: …;`.
     Definition,
-    /// A rule or terminal referred to.
+    /// A rule or terminal referred to. In the constraints, a
+    /// capitalised name: a symbol of the grammar, or a variable.
     Name,
+    /// In the constraints, a name that is not capitalised: a
+    /// predicate, a function or a constant (`prio`, `left`).
+    Atom,
     /// The name an item is assigned to: `left` in `left=Expr`.
     Field,
-    /// `'…'` or `"…"`: a terminal by its text.
+    /// `'…'` or `"…"`: a terminal by its text. In the constraints, a
+    /// quoted name or a string.
     String,
     /// `/…/`: a terminal by its regular expression.
     Regex,
@@ -73,9 +86,11 @@ pub enum TokenKind {
     /// `true` or `false`, in braces.
     Boolean,
     /// `|`, the repetitions `*` `+` `?` and their greedy forms `*!`
-    /// `+!` `?!`, and the assignments `=` `?=`.
+    /// `+!` `?!`, and the assignments `=` `?=`. In the constraints,
+    /// `:-` `=>` `->` `\+` `;` `|`, the relations and the arithmetic.
     Operator,
-    /// `:` `;` `,` `(` `)` `{` `}` `[` `]`.
+    /// `:` `;` `,` `(` `)` `{` `}` `[` `]`. In the constraints, `.`
+    /// `,` `(` `)` `{` `}`.
     Punctuation,
 }
 
@@ -97,6 +112,10 @@ pub fn line_tokens(line: &str, mut state: LineState) -> (Vec<Token>, LineState) 
     let mut push = |range: Range<usize>, kind| out.push(Token { range, kind });
     let mut i = 0;
     while i < b.len() {
+        if state.constraints {
+            constraints(line, i, &mut push);
+            break;
+        }
         if state.comments > 0 {
             let end = comment(b, i, &mut state.comments);
             push(i..end, TokenKind::Comment);
@@ -163,6 +182,9 @@ pub fn line_tokens(line: &str, mut state: LineState) -> (Vec<Token>, LineState) 
                     match text {
                         // The section's heading, not a rule of that name.
                         "terminals" if after.first() != Some(&b':') => TokenKind::Keyword,
+                        // Always the section: nothing is defined by
+                        // this name.
+                        "constraints" => TokenKind::Keyword,
                         "import" => TokenKind::Keyword,
                         _ => TokenKind::Definition,
                     }
@@ -173,8 +195,12 @@ pub fn line_tokens(line: &str, mut state: LineState) -> (Vec<Token>, LineState) 
                 } else {
                     TokenKind::Name
                 };
-                // `terminals` opens a section and is no statement.
-                state.inside = !(kind == TokenKind::Keyword && text == "terminals");
+                // `terminals` opens a section and is no statement; so
+                // does `constraints`, and the grammar's language ends.
+                let section =
+                    kind == TokenKind::Keyword && matches!(text, "terminals" | "constraints");
+                state.inside = !section;
+                state.constraints = section && text == "constraints";
                 push(i..end, kind);
                 i = end;
             }
@@ -212,6 +238,57 @@ pub fn line_tokens(line: &str, mut state: LineState) -> (Vec<Token>, LineState) 
         }
     }
     (out, state)
+}
+
+/// The tokens of a line of the constraints from `i` on: claimr's
+/// language, in which nothing goes on over a line.
+fn constraints(line: &str, mut i: usize, push: &mut impl FnMut(Range<usize>, TokenKind)) {
+    let b = line.as_bytes();
+    let digits = |from: usize| b[from..].iter().take_while(|d| d.is_ascii_digit()).count();
+    while i < b.len() {
+        let c = b[i];
+        let two = b.get(i..i + 2).unwrap_or_default();
+        let (length, kind) = match c {
+            _ if c.is_ascii_whitespace() => {
+                i += 1;
+                continue;
+            }
+            b'%' => (b.len() - i, TokenKind::Comment),
+            b'\'' | b'"' => (quoted(b, i, c) - i, TokenKind::String),
+            _ if c.is_ascii_digit() => {
+                let whole = digits(i);
+                // A fraction has digits: `1.` ends a clause.
+                let fraction = match b.get(i + whole) {
+                    Some(b'.') => digits(i + whole + 1),
+                    _ => 0,
+                };
+                let fraction = if fraction > 0 { 1 + fraction } else { 0 };
+                (whole + fraction, TokenKind::Number)
+            }
+            _ if c.is_ascii_alphabetic() || c == b'_' => {
+                let kind = if c.is_ascii_lowercase() {
+                    TokenKind::Atom
+                } else {
+                    TokenKind::Name
+                };
+                (word(&b[i..], false), kind)
+            }
+            _ if [&b":-"[..], b"?-", b"=>", b"!=", b"<=", b">=", b"->", b"\\+"].contains(&two) => {
+                (2, TokenKind::Operator)
+            }
+            b'=' | b'<' | b'>' | b'+' | b'-' | b'*' | b'/' | b'|' | b';' => {
+                (1, TokenKind::Operator)
+            }
+            b'.' | b',' | b'(' | b')' | b'{' | b'}' => (1, TokenKind::Punctuation),
+            // Not of the language: one character on, whole.
+            _ => {
+                i += line[i..].chars().next().map_or(1, char::len_utf8);
+                continue;
+            }
+        };
+        push(i..i + length, kind);
+        i += length;
+    }
 }
 
 /// How long the name at the start of `b` is. A name of a grammar may
@@ -466,6 +543,56 @@ mod tests {
         let (_, open) = line_tokens("/* /* */", LineState::default());
         assert_ne!(open, LineState::default());
         assert_eq!(line_tokens(" */", open).1, LineState::default());
+    }
+
+    #[test]
+    fn the_constraints_are_claimr_to_the_end() {
+        use TokenKind::*;
+        let text = "E: E '+' E {Add} | N;\nconstraints % from here\n\
+                    { prio(Add) >= 1.5 }.\nassoc(P, left) :- production(P, 'E#2'), \\+ odd(P).";
+        let tokens = lex(text);
+        let from = tokens.iter().position(|t| t.0 == "constraints").unwrap();
+        assert_eq!(
+            tokens[from..],
+            [
+                ("constraints", Keyword),
+                ("% from here", Comment),
+                ("{", Punctuation),
+                ("prio", Atom),
+                ("(", Punctuation),
+                ("Add", Name),
+                (")", Punctuation),
+                (">=", Operator),
+                ("1.5", Number),
+                ("}", Punctuation),
+                (".", Punctuation),
+                ("assoc", Atom),
+                ("(", Punctuation),
+                ("P", Name),
+                (",", Punctuation),
+                ("left", Atom),
+                (")", Punctuation),
+                (":-", Operator),
+                ("production", Atom),
+                ("(", Punctuation),
+                ("P", Name),
+                (",", Punctuation),
+                ("'E#2'", String),
+                (")", Punctuation),
+                (",", Punctuation),
+                ("\\+", Operator),
+                ("odd", Atom),
+                ("(", Punctuation),
+                ("P", Name),
+                (")", Punctuation),
+                (".", Punctuation),
+            ]
+        );
+        // A number at the end of a clause keeps its dot out.
+        assert_eq!(
+            lex("constraints\nf(1).")[3..],
+            [("1", Number), (")", Punctuation), (".", Punctuation)]
+        );
     }
 
     #[test]

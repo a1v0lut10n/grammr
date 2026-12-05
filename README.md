@@ -11,14 +11,22 @@ the runtime underneath, which are designed for parsing speed. The
 generator is allowed to be slow. The parsers it emits are not.
 
 > The name is on the wavelength of
-> [claimr](https://github.com/a1v0lut10n/claimr), whose constraint
-> solving is being explored as part of the grammar notation. Grammar
-> files use the `.grammr` extension.
+> [claimr](https://github.com/a1v0lut10n/claimr): a grammar can end in
+> a `constraints` section in claimr's language, and conflicts are then
+> decided by what the constraints entail. Grammar files use the
+> `.grammr` extension.
 
 ## Features
 
 - **LR parsers**: LR(1) tables with Pager-style state merging;
   conflicts resolved by priorities and associativity in the grammar
+- **Constraints in the grammar** (feature `constraints`): priorities
+  as relations between productions, `{ prio(Mul) > prio(Add) }`, in
+  [claimr](https://github.com/a1v0lut10n/claimr)'s language. A
+  conflict is decided only if the constraints entail which production
+  wins; one they do not order is reported with the two productions,
+  where a default number would have decided in silence
+  ([`docs/design/2026-12-05-constraints-section.md`](docs/design/2026-12-05-constraints-section.md))
 - **GLR parsers** for grammars an LR table has conflicts on, ambiguous
   or not: a right-nulled GLR parser (RNGLR) that returns the one tree
   of the input or the forest of its trees
@@ -61,9 +69,9 @@ Current status: **early** (0.1.0, the first release). The **generator**
 and the **runtime** generated parsers embed, one crate (`grammr/`),
 are implemented for LR and GLR, with a **command-line
 tool** (`grammr`). Open: imports between grammar files, readings of different lengths of the
-same text in GLR, and the
-[claimr constraints in the grammar notation](docs/incubation/2026-12-03-claimr-constraints-in-grammar-notation.md)
-the name refers to.
+same text in GLR, and more of what constraints can say about a
+grammar than its priorities
+([the note the section started from](docs/incubation/2026-12-03-claimr-constraints-in-grammar-notation.md)).
 
 ## Grammar
 
@@ -111,6 +119,79 @@ RParen: ')';
 One difference from Rustemo: associativity written on a terminal
 (`left`, `right`) means what it means on a production. In Rustemo
 0.9.1 the two work in opposite directions.
+
+### Constraints
+
+A grammar can end in a third section, `constraints`: clauses and
+constraints about the grammar, in
+[claimr](https://github.com/a1v0lut10n/claimr)'s language, to the end
+of the file. It needs grammr built with the feature `constraints`
+(see [Installing](#installing)).
+
+```grammr
+Expr: Expr '+' Expr {Add}
+    | Expr '-' Expr {Sub}
+    | Expr '*' Expr {Mul}
+    | '-' Expr      {Neg}
+    | Expr '<' Expr {Lt}
+    | Number;
+
+terminals
+Plus: '+';
+Minus: '-';
+Star: '*';
+Less: '<';
+Number: /\d+/;
+
+constraints
+% Multiplication binds tighter than addition, negation tightest.
+{ prio(Mul) > prio(Add), prio(Neg) > prio(Mul) }.
+{ prio(Add) = prio(Sub) }.
+assoc(P, left) :- production(P, Expr), { P != Neg }.
+```
+
+- **Priorities are relations, not numbers.** `prio(P)` is the
+  priority of the production `P`, an unknown. A conflict between two
+  productions is decided by priority only if the constraints *entail*
+  the order: here `Neg` is above `Add` because it is above `Mul`,
+  which is above `Add`. Nothing above relates `Lt` to the others, so
+  `1 < 2 + 3` stays a conflict, and grammr says which relation is
+  missing:
+
+  ```text
+  state 12 on Plus: shift to 5; reduce `Expr: Expr Less Expr`; in ...;
+  the constraints do not order `prio(Lt)` and `prio(Add)`
+  ```
+
+  Add `{ prio(Add) > prio(Lt) }.` and all of them are decided. Without the
+  section every production has a priority, 10 unless its braces say
+  otherwise, and a conflict the author never thought about is decided
+  by that number.
+- **Associativity** is asked where two priorities are equal, a
+  production against itself included: does `assoc(P, left)` or
+  `assoc(P, right)` follow from the clauses? Facts will do
+  (`assoc(Add, left).`), and so will a rule over the grammar's own
+  facts, `production(P, N)`: the production `P` is of the rule `N`.
+- **A production is called** by its kind (`Add`); by its rule's name,
+  if it is the rule's only production; or else by its rule and place,
+  quoted: `'Expr#6'`. A kind that two productions have names neither.
+- **A capitalised name is a symbol of the grammar** if the grammar
+  has a terminal, a rule or a production of that name, and a claimr
+  variable otherwise. So that a misspelt symbol is not taken for a
+  variable in silence, a variable has to occur twice in its clause
+  (`_` is the one that need not), and a constraint outside a rule
+  has none.
+- **The braces go on meaning what they meant**: `{Add, 1, left}` says
+  `{ prio(Add) = 1 }` and `assoc(Add, left)`. What changes under the
+  section is that a production stating no priority has none, instead
+  of 10.
+- Constraints that cannot all hold are refused with the smallest set
+  of them that cannot, as claimr finds it. A grammar with conflicts
+  left is refused for an LR parser as before, or made a GLR parser
+  (`--glr`), which follows both ways.
+
+The word `constraints` is the section's wherever a rule or a terminal
+could begin: nothing can be defined by that name.
 
 ## Example
 
@@ -218,12 +299,23 @@ Rustemo's parsers are where they are is in
 ### Installing
 
 ```bash
-cargo install grammr     # the `grammr` command
+cargo install grammr                          # the `grammr` command
+cargo install grammr --features constraints   # that reads a `constraints` section too
 ```
 
 One crate, [`grammr`](https://crates.io/crates/grammr), is the
 command, the generator as a library and the highlighter. A generated
 parser does not depend on it.
+
+The feature `constraints` is off by default: it brings in
+[claimr](https://crates.io/crates/claimr), which a grammar without
+the section has no use for. Without it a grammar that has the
+section is refused, not read without it. The feature is newer than
+0.1.0; until the next release it is installed from the repository:
+
+```bash
+cargo install --git https://github.com/a1v0lut10n/grammr grammr --features constraints
+```
 
 ### Building from source
 
@@ -292,6 +384,8 @@ without a step by hand:
 ```toml
 [build-dependencies]
 grammr = "0.1"
+# For a grammar with a `constraints` section (from the release after 0.1.0):
+# grammr = { version = "...", features = ["constraints"] }
 ```
 
 ```rust
@@ -348,6 +442,8 @@ grammr/
 │   │   ├── grammar.rs       # a grammar's text in, a Grammar out
 │   │   ├── lexer.rs         # terminals to lexer tables
 │   │   ├── table.rs         # LR(1) tables, conflict resolution
+│   │   ├── constraints.rs   # the `constraints` section, decided by claimr (feature)
+│   │   ├── constraints_off.rs   # the same without the feature: the section refused
 │   │   ├── modes.rs         # the lexer mode of each parser state
 │   │   ├── ast.rs           # the typed AST and the actions that build it
 │   │   ├── generate.rs      # a parser as one source file
@@ -375,6 +471,8 @@ cargo build                                # also generates the parser of the gr
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all -- --check
+cargo test -p grammr --features constraints       # with the `constraints` section
+cargo test -p grammr --no-default-features        # the highlighter and the runtime alone
 cargo run --release -p grammr-bench -- --grammr   # grammr's generated parsers, timed
 ```
 

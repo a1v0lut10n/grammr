@@ -48,7 +48,7 @@ fn the_parser_checked_in_is_one_of_the_language() {
 fn the_grammar_of_the_language_reads_itself() {
     let grammar = Grammar::parse(GRAMMAR).unwrap();
     assert_eq!(grammar.nonterminals[0].name, "File");
-    assert_eq!(grammar.terminals.len(), 43);
+    assert_eq!(grammar.terminals.len(), 45);
     let layout = grammar.layout().unwrap();
     let nested = layout.nested.expect("comments nest");
     let name = |t: usize| grammar.terminals[t].name.as_str();
@@ -80,7 +80,7 @@ fn a_syntax_error_says_what_was_found_and_what_could_be() {
     assert_eq!(error.line_column, Some((1, 9)));
     assert_eq!(
         error.message,
-        "syntax error: `;`, expected Terminals, Name, Annotation or end of input"
+        "syntax error: `;`, expected Terminals, Constraints, Name, Annotation or end of input"
     );
     let error = Grammar::parse("S: 'x' | ;").unwrap_err();
     assert_eq!(error.line_column, Some((1, 10)));

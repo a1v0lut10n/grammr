@@ -146,7 +146,7 @@ fn errors_say_where() {
     assert_eq!(
         lines.next(),
         Some(
-            "bad.grammr:1:7: error: syntax error: `;`, expected Terminals, Name, Annotation or end of input"
+            "bad.grammr:1:7: error: syntax error: `;`, expected Terminals, Constraints, Name, Annotation or end of input"
         )
     );
     assert!(
