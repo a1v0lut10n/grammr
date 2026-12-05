@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! `cargo run --release -p grammr-bench -- [--claims 1000,10000] [--rounds 15] [--json FILE] [--cola-factors | --lexers | --grammr]`
+//! `cargo run --release -p grammr-bench -- [--claims 1000,10000] [--rounds 15] [--json FILE] [--cola-factors | --lexers | --grammr | --tables [--grammar FILE --text FILE]]`
 
 use grammr_bench::factors;
 use grammr_bench::generated;
 use grammr_bench::lexers;
 use grammr_bench::runner::{self, Options};
+use grammr_bench::tables;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: grammr-bench [--claims N[,N...]] [--rounds N] [--json FILE] [--cola-factors | --lexers | --grammr]";
+const USAGE: &str = "usage: grammr-bench [--claims N[,N...]] [--rounds N] [--json FILE] [--cola-factors | --lexers | --grammr | --tables [--grammar FILE --text FILE]]";
 
 struct Args {
     options: Options,
@@ -19,6 +20,12 @@ struct Args {
     lexers: bool,
     /// Run grammr's generated parsers in place of the main table.
     grammr: bool,
+    /// Trace what a parse reads of the tables in place of the main
+    /// table: of the ledgers' parsers, or of the parser of `grammar`
+    /// on `text`.
+    tables: bool,
+    grammar: Option<String>,
+    text: Option<String>,
 }
 
 fn args() -> Result<Args, String> {
@@ -27,6 +34,9 @@ fn args() -> Result<Args, String> {
     let mut cola_factors = false;
     let mut lexers = false;
     let mut grammr = false;
+    let mut tables = false;
+    let mut grammar = None;
+    let mut text = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg} needs a value\n{USAGE}"));
@@ -44,6 +54,9 @@ fn args() -> Result<Args, String> {
             "--cola-factors" => cola_factors = true,
             "--lexers" => lexers = true,
             "--grammr" => grammr = true,
+            "--tables" => tables = true,
+            "--grammar" => grammar = Some(value()?),
+            "--text" => text = Some(value()?),
             "-h" | "--help" => return Err(USAGE.into()),
             _ => return Err(format!("unknown argument: {arg}\n{USAGE}")),
         }
@@ -51,7 +64,7 @@ fn args() -> Result<Args, String> {
     if options.sizes.is_empty() || options.sizes.contains(&0) || options.rounds == 0 {
         return Err(format!("sizes and rounds must be positive\n{USAGE}"));
     }
-    if [cola_factors, lexers, grammr]
+    if [cola_factors, lexers, grammr, tables]
         .iter()
         .filter(|&&on| on)
         .count()
@@ -59,8 +72,13 @@ fn args() -> Result<Args, String> {
     {
         return Err(format!("one experiment at a time\n{USAGE}"));
     }
-    if (cola_factors || lexers || grammr) && json.is_some() {
+    if (cola_factors || lexers || grammr || tables) && json.is_some() {
         return Err(format!("--json goes with the main table only\n{USAGE}"));
+    }
+    if grammar.is_some() != text.is_some() || (grammar.is_some() && !tables) {
+        return Err(format!(
+            "--grammar and --text go together, with --tables\n{USAGE}"
+        ));
     }
     Ok(Args {
         options,
@@ -68,6 +86,9 @@ fn args() -> Result<Args, String> {
         cola_factors,
         lexers,
         grammr,
+        tables,
+        grammar,
+        text,
     })
 }
 
@@ -78,6 +99,9 @@ fn main() -> ExitCode {
         cola_factors,
         lexers,
         grammr,
+        tables,
+        grammar,
+        text,
     } = match args() {
         Ok(args) => args,
         Err(message) => {
@@ -87,6 +111,30 @@ fn main() -> ExitCode {
     };
     if cfg!(debug_assertions) {
         eprintln!("warning: debug build; timings are not meaningful. Use --release.");
+    }
+    if tables {
+        let rows = match (grammar, text) {
+            (Some(grammar), Some(text)) => {
+                let read =
+                    |path: &str| std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
+                read(&grammar).and_then(|source| {
+                    let text = read(&text)?;
+                    let row = tables::measure(&grammar, &source, &text, None, options.rounds)?;
+                    Ok(vec![row])
+                })
+            }
+            _ => tables::run(&options.sizes, options.rounds),
+        };
+        return match rows {
+            Ok(rows) => {
+                print!("{}", tables::table(&rows));
+                ExitCode::SUCCESS
+            }
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if grammr {
         return match generated::run(&options.sizes, options.rounds) {
