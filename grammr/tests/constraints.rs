@@ -400,3 +400,74 @@ fn non_associativity_leaves_no_action() {
     });
     assert!(complete.expect("a state that reduces Lt").actions[less].is_empty());
 }
+
+/// The README's worked example, held to what it says.
+#[test]
+fn the_operator_nobody_ordered() {
+    let rules = |braces: [&str; 4]| {
+        format!(
+            "Expr: Expr '+' Expr {{{}}}\n | Expr '-' Expr {{{}}}\n | Expr '*' Expr {{{}}}\n \
+             | Expr '<' Expr {{{}}}\n | Number;\n{TERMINALS}",
+            braces[0], braces[1], braces[2], braces[3]
+        )
+    };
+    // With numbers `Lt`, which states none, is above them all: after
+    // `Expr < Expr` a `+` reduces the comparison first. No conflict
+    // says so.
+    let numbered = rules(["Add, 1, left", "Sub, 1, left", "Mul, 2, left", "Lt, left"]);
+    let (grammar, by_numbers) = table(&numbered);
+    assert!(by_numbers.conflicts().is_empty());
+    let plus = grammar
+        .terminals
+        .iter()
+        .position(|t| t.name == "Plus")
+        .unwrap();
+    let after_comparison = |table: &Table| {
+        let state = table
+            .states
+            .iter()
+            .find(|state| state.kernel.contains(&(3, 3)));
+        state.expect("a state after `Expr < Expr`").actions[plus].clone()
+    };
+    assert_eq!(after_comparison(&by_numbers), [Action::Reduce(3)]);
+    // The word `constraints`, and it is six conflicts, each with the
+    // pair nobody ordered.
+    let undecided = conflicts(&format!("{numbered}constraints\n"));
+    assert_eq!(undecided.len(), 6, "{undecided:#?}");
+    assert!(
+        undecided
+            .iter()
+            .all(|c| c.contains("do not order") && c.contains("prio(Lt)"))
+    );
+    // Ordered, the comparison waits for the sum, and does not chain.
+    let section = "{ prio(Lt) < prio(Add), prio(Add) = prio(Sub), prio(Sub) < prio(Mul) }.
+assoc(Add, left). assoc(Sub, left). assoc(Mul, left).
+assoc(Lt, none).
+binary(P) :- rhs(P, <Expr, _, Expr>).
+?- \\+ (binary(P), \\+ assoc(P, _)).\n";
+    let ordered = format!(
+        "{}constraints\n{section}",
+        rules(["Add", "Sub", "Mul", "Lt"])
+    );
+    let (grammar, by_relations) = table(&ordered);
+    assert!(by_relations.conflicts().is_empty());
+    assert!(matches!(
+        after_comparison(&by_relations)[..],
+        [Action::Shift(_)]
+    ));
+    let accepts = |names: &str| {
+        by_relations
+            .recognize(&grammar, &tokens(&grammar, names))
+            .is_ok()
+    };
+    assert!(accepts("Number Less Number Plus Number Star Number"));
+    assert!(!accepts("Number Less Number Less Number"));
+    // An operator added without its associativity fails the check,
+    // by name.
+    let grown = ordered
+        .replace(" | Number;", " | Expr '==' Expr {Eq}\n | Number;")
+        .replace("terminals\n", "terminals\nEquals: '==';\n");
+    let error = refused(&grown);
+    assert!(error.contains("the check does not hold"), "{error}");
+    assert!(error.contains("binary('Eq')"), "{error}");
+}
