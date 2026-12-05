@@ -10,8 +10,8 @@ An LR/GLR parser generator in Rust, based on rustemo (sibling checkout
 `../rustemo`, upstream <https://github.com/igordejanovic/rustemo>). The goal
 is **fast generated parsers**: the generator may be slow, the code it emits
 may not. Named on the same wavelength as `claimr` (sibling checkout
-`../claimr`), whose constraint solving is being explored as part of the
-grammar notation.
+`../claimr`): a grammar can end in a `constraints` section in claimr's
+language, by which conflicts are decided (GRM-0023).
 
 Grammar files have the extension `.grammr`: the command-line tool
 finds them by it in a directory, and reads a file that is named
@@ -25,8 +25,12 @@ generator is the default feature `generator`; without it the crate
 depends on nothing and is the highlighter and the runtime's source, so
 `src/highlight.rs` and `src/runtime/` may use only `std`, and what
 belongs to the generator in `lib.rs`, `build.rs` and `tests/` is
-under `cfg(feature = "generator")`. Check both:
-`cargo clippy -p grammr --no-default-features --all-targets -- -D warnings`.
+under `cfg(feature = "generator")`. A third configuration is the
+feature `constraints`, off by default, which adds claimr to the
+generator. Check all three:
+`cargo clippy -p grammr --no-default-features --all-targets -- -D warnings`
+and `cargo clippy -p grammr --features constraints --all-targets -- -D warnings`
+(and `cargo test` likewise).
 
 - `grammr/src/runtime/` — the runtime of generated parsers: the lexer loop
   (`lexer.rs`), the LR driver with its tree builder
@@ -47,6 +51,15 @@ under `cfg(feature = "generator")`. Check both:
   out, in memory or as Rust source) and the LR table builder
   (`src/table.rs`: LR(1) with Pager-style state merging, rustemo's
   conflict resolution, and a plain recognizer for checking tables).
+  A grammar's last section, `constraints`, is claimr's language and
+  is kept as text (`Grammar::constraints`); the table builder then
+  compares priorities through `crate::constraints::Order`, which asks
+  claimr what the section entails (`src/constraints.rs`, feature
+  `constraints`). Without the feature the module is
+  `src/constraints_off.rs`, which refuses such a grammar; the two
+  files offer the same items, and `build.rs` always takes the second,
+  so stage 0 needs no claimr and the language's own grammar may have
+  no `constraints` section.
   From the table come the lexer modes per parser state
   (`src/modes.rs`), with the check that a token kept across a reduction
   is the one the new state's mode would find. `src/generate.rs` packs
@@ -96,7 +109,8 @@ contract, the rustemo bootstrap of the front end (ended by GRM-0017:
 the front end is self-hosted), and self-contained
 generated parsers. For background start from
 `docs/analysis/` (what is slow in rustemo and why; the research landscape)
-and `docs/incubation/` (claimr constraints in the grammar notation).
+and `docs/incubation/` (claimr constraints in the grammar notation:
+what the `constraints` section started from, and what of it is open).
 
 ## Ground rules
 

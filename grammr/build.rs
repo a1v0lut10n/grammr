@@ -28,6 +28,11 @@
 #[cfg(feature = "generator")]
 #[path = "src/ast.rs"]
 mod ast;
+// The grammar of the language has no `constraints` section, so stage 0
+// is built without what decides by one, whatever the features.
+#[cfg(feature = "generator")]
+#[path = "src/constraints_off.rs"]
+mod constraints;
 #[cfg(feature = "generator")]
 #[path = "src/generate.rs"]
 mod generate;

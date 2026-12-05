@@ -285,12 +285,12 @@ fn json_gets_the_default_layout() {
 fn the_grammar_of_the_grammar_language() {
     let grammar = file("src/lang/grammr.grammr");
     assert_eq!(grammar.nonterminals[0].name, "File");
-    assert_eq!(grammar.terminals.len(), 43);
+    assert_eq!(grammar.terminals.len(), 45);
     let rules = grammar
         .nonterminals
         .iter()
         .filter(|n| n.origin == Origin::Rule);
-    assert_eq!(rules.count(), 29);
+    assert_eq!(rules.count(), 30);
     // Its comments nest, so its layout is not regular: the lexer cannot
     // skip it yet (the design's nested-comment counter is not built).
     let error = grammar.lexer_mode().unwrap_err();
@@ -328,4 +328,52 @@ fn layout_rules_become_non_empty_patterns() {
         .map(|t| t.name)
         .collect();
     assert_eq!(names, ["A", "W"]);
+}
+
+/// The last section is claimr's, and is kept as text: with what comes
+/// before it blanked, so that a place in it is a place in the grammar.
+#[test]
+fn the_constraints_section_is_kept_as_text() {
+    let text = "S: S 'é' {More, 3} | 'x' {One};\nterminals E: 'é'; X: 'x';\n\
+                constraints % of S\n{ prio(More) > prio(One) }.\n";
+    let grammar = Grammar::parse(text).unwrap();
+    let section = grammar.constraints.as_ref().expect("a section");
+    // From the keyword's end on.
+    let at = text.find(" % of S").unwrap();
+    assert_eq!(section.span.start as usize, at);
+    assert_eq!(&text[at..], &section.text[at..]);
+    assert_eq!(section.text.len(), text.len());
+    assert!(section.text[..at].chars().all(|c| c == ' ' || c == '\n'));
+    assert_eq!(
+        section.text.matches('\n').count(),
+        text.matches('\n').count()
+    );
+    assert!(grammar.productions[0].priority_stated);
+    assert!(!grammar.productions[1].priority_stated);
+    // The section may be empty. The word is the section's wherever a
+    // rule or a terminal could begin: none is defined by that name.
+    let empty = Grammar::parse("S: 'x';\nterminals X: 'x';\nconstraints").unwrap();
+    assert_eq!(
+        empty.constraints.map(|c| c.text.trim().to_string()),
+        Some(String::new())
+    );
+    let section = Grammar::parse("S: X;\nterminals X: 'x';\nconstraints: 'y';").unwrap();
+    assert_eq!(section.terminals.len(), 1);
+    assert!(section.constraints.is_some());
+}
+
+/// Without the feature `constraints` there is nothing to decide by the
+/// section, and the grammar is refused rather than read without it.
+#[cfg(not(feature = "constraints"))]
+#[test]
+fn a_grammar_with_constraints_needs_the_feature() {
+    use grammr::table::{Options, Table, TableError};
+    let grammar = Grammar::parse("S: 'x';\nterminals X: 'x';\nconstraints\n").unwrap();
+    let Err(TableError::Constraints(error)) = Table::build(&grammar, &Options::default()) else {
+        panic!("built");
+    };
+    assert!(
+        error.message.contains("without the feature `constraints`"),
+        "{error}"
+    );
 }

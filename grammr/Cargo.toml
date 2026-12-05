@@ -17,6 +17,9 @@ default = ["generator"]
 # The generator and the command-line tool. Without it the crate is the
 # highlighter and the runtime's source, and depends on nothing.
 generator = ["dep:regex-automata", "dep:regex-syntax"]
+# The `constraints` section of a grammar, decided by claimr. Off by
+# default: a grammar without the section needs none of it.
+constraints = ["generator", "dep:claimr"]
 
 # The command-line tool.
 [[bin]]
@@ -33,6 +36,9 @@ required-features = ["generator"]
 # emitted as tables, so generated parsers carry no regex engine.
 regex-automata = { version = "0.4", optional = true }
 regex-syntax = { version = "0.8", optional = true }
+# The language of a grammar's `constraints` section, and what decides by
+# it. The library alone: not its command-line tool.
+claimr = { version = "0.9", default-features = false, optional = true }
 
 [build-dependencies]
 # The build script is the generator itself, at stage 0: it generates the

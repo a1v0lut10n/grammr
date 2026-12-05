@@ -370,13 +370,14 @@ fn json_and_cola() {
     assert_eq!(accepts(&cola, &table, "claim: ok: [true;"), Err(16));
 }
 
-/// The grammar of the grammar language: 126 states, which is rustemo's
-/// 145 less its layout states. No conflicts.
+/// The grammar of the grammar language: 135 states, the 126 of
+/// rustemo's language (its 145 less its layout states) and 9 for the
+/// `constraints` section. No conflicts.
 #[test]
 fn the_grammar_of_the_grammar_language() {
     let grammar = file("src/lang/grammr.grammr");
     let table = Table::build(&grammar, &Options::default()).unwrap();
-    assert_eq!((table.states.len(), table.conflicts().len()), (126, 0));
+    assert_eq!((table.states.len(), table.conflicts().len()), (135, 0));
     // A grammar, as the terminals of the grammar language.
     let rule = "Name Colon Name StrConst ZeroOrMore OBrace Left Comma IntConst CBrace \
                 Choice Name Equals Name SemiColon";

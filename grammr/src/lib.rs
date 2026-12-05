@@ -23,8 +23,13 @@
 //!   [`table`], [`modes`], [`ast`], [`generate`]) and the command-line
 //!   tool, with the regex crates terminal patterns are compiled with.
 //!
-//! Without it (`default-features = false`) the crate depends on
-//! nothing: what is left is [`highlight`], the tokens of the grammar
+//! - **`constraints`**: a grammar's `constraints` section, decided by
+//!   [claimr](https://crates.io/crates/claimr) (`constraints`). Off
+//!   by default; without it a grammar that has the section is
+//!   refused.
+//!
+//! Without `generator` (`default-features = false`) the crate
+//! depends on nothing: what is left is [`highlight`], the tokens of the grammar
 //! language for editors, and [`runtime`], the code generated parsers
 //! carry a copy of. A generated parser depends on no crate, this one
 //! included.
@@ -36,6 +41,11 @@ pub mod runtime;
 
 #[cfg(feature = "generator")]
 pub mod ast;
+#[cfg(feature = "constraints")]
+pub mod constraints;
+#[cfg(all(feature = "generator", not(feature = "constraints")))]
+#[path = "constraints_off.rs"]
+pub mod constraints;
 #[cfg(feature = "generator")]
 pub mod generate;
 #[cfg(feature = "generator")]

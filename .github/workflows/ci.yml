@@ -36,6 +36,8 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       # Without the generator the crate depends on nothing.
       - run: cargo clippy -p grammr --no-default-features --all-targets -- -D warnings
+      # With the `constraints` section, decided by claimr.
+      - run: cargo clippy -p grammr --features constraints --all-targets -- -D warnings
 
   test:
     name: test
@@ -54,3 +56,4 @@ jobs:
           key: test-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
       - run: cargo test
       - run: cargo test -p grammr --no-default-features
+      - run: cargo test -p grammr --features constraints

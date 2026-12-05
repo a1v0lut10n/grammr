@@ -15,11 +15,25 @@ const GRAMMARS: [&str; 3] = [
     "../bench/src/rustemo_json/json.rustemo",
 ];
 
+/// A grammar that ends in constraints: claimr's language from the
+/// keyword on, with a line of each kind of clause.
+const CONSTRAINED: &str = "Expr: Expr '+' Expr {Add} | Expr '*' Expr {Mul} | Number;
+terminals
+Plus: '+'; Star: '*'; Number: /\\d+/;
+constraints % claimr from here
+{ prio(Mul) > prio(Add), prio(Add) >= 1.5 }.
+assoc(P, left) :- production(P, Expr), \\+ odd(P) ; { P != 'Expr#3' }.
+odd(\"a string\") :- { 1 = 1 }.
+";
+
 #[test]
 fn the_highlighter_agrees_with_the_generator() {
-    for path in GRAMMARS {
+    let files = GRAMMARS.map(|path| {
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
-        let text = std::fs::read_to_string(file).unwrap();
+        (path, std::fs::read_to_string(file).unwrap())
+    });
+    let constrained = ("a grammar with constraints", CONSTRAINED.to_string());
+    for (path, text) in files.into_iter().chain([constrained]) {
         let grammar = Grammar::parse(&text).unwrap();
         let mut state = LineState::default();
         let mut defined = Vec::new();
@@ -50,7 +64,12 @@ fn the_highlighter_agrees_with_the_generator() {
         }
         // Nothing left open, and what it calls a definition is what the
         // generator read as the grammar's rules and terminals, in order.
-        assert_eq!(state, LineState::default(), "{path}");
+        // The constraints go to the end: they are never left.
+        if grammar.constraints.is_none() {
+            assert_eq!(state, LineState::default(), "{path}");
+        } else {
+            assert_ne!(state, LineState::default(), "{path}");
+        }
         let rules = grammar.nonterminals.iter();
         let rules = rules.filter(|n| n.origin == Origin::Rule).map(|n| &n.name);
         let names: Vec<&String> = rules

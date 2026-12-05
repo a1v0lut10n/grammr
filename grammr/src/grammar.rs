@@ -129,6 +129,10 @@ pub struct Production {
     /// Empty for the empty production (`EMPTY` in the text).
     pub rhs: Vec<Element>,
     pub priority: u32,
+    /// Whether the grammar states the priority, on the production or
+    /// on its rule. One that is not stated is [`DEFAULT_PRIORITY`],
+    /// and under a `constraints` section is no priority at all.
+    pub priority_stated: bool,
     pub associativity: Associativity,
     pub dynamic: bool,
     /// `nops`: no prefer-shift here.
@@ -151,6 +155,21 @@ pub struct Grammar {
     pub start: Option<usize>,
     /// The rule named `Layout`, if there is one.
     pub layout: Option<usize>,
+    /// The `constraints` section, if the grammar has one.
+    pub constraints: Option<Constraints>,
+}
+
+/// A grammar's `constraints` section: clauses and constraints about the
+/// grammar in claimr's language, which the table builder decides
+/// conflicts by (`crate::constraints`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Constraints {
+    /// The section's text after all of the grammar that comes before
+    /// it, blanked: every byte but the line ends a space. An offset
+    /// and a line in this text are the grammar's.
+    pub text: String,
+    /// Of the section's own text in the grammar.
+    pub span: Span,
 }
 
 /// A grammar's layout as the lexer takes it: see [`Grammar::layout`].
@@ -241,6 +260,7 @@ fn unquote(literal: &str) -> String {
 #[derive(Clone)]
 struct ProductionMeta {
     priority: u32,
+    priority_stated: bool,
     associativity: Associativity,
     dynamic: bool,
     nops: bool,
@@ -253,6 +273,7 @@ impl Default for ProductionMeta {
     fn default() -> Self {
         ProductionMeta {
             priority: DEFAULT_PRIORITY,
+            priority_stated: false,
             associativity: Associativity::None,
             dynamic: false,
             nops: false,
@@ -447,7 +468,10 @@ impl Reader<'_> {
                 Dynamic => meta.dynamic = true,
                 NOPS => meta.nops = true,
                 NOPSE => meta.nopse = true,
-                Priority(priority) => meta.priority = self.int(priority)?,
+                Priority(priority) => {
+                    meta.priority = self.int(priority)?;
+                    meta.priority_stated = true;
+                }
                 UserMetaData(user) => {
                     let value = self.value(&user.value)?;
                     meta.user.insert(user.name.to_string(), value);
@@ -515,6 +539,7 @@ impl Reader<'_> {
             nonterminal,
             rhs,
             priority: meta.priority,
+            priority_stated: meta.priority_stated,
             associativity: meta.associativity,
             dynamic: meta.dynamic,
             nops: meta.nops,
@@ -749,25 +774,36 @@ impl Grammar {
             )
         })?;
         let (no_imports, no_rules, no_terminals) = (Vec::new(), Vec::new(), Vec::new());
-        let (imports, rules, terminals) = match &file {
-            ast::File::GrammarRule1(rules) => (&no_imports, rules, &no_terminals),
+        let (imports, rules, terminals, constraints) = match &file {
+            ast::File::C1 {
+                grammar_rules,
+                constraints,
+                ..
+            } => (&no_imports, grammar_rules, &no_terminals, constraints),
             ast::File::C2 {
                 import_stms,
                 grammar_rules,
+                constraints,
                 ..
-            } => (import_stms, grammar_rules, &no_terminals),
+            } => (import_stms, grammar_rules, &no_terminals, constraints),
             ast::File::C3 {
                 grammar_rules,
                 terminal_rules,
+                constraints,
                 ..
-            } => (&no_imports, grammar_rules, terminal_rules),
+            } => (&no_imports, grammar_rules, terminal_rules, constraints),
             ast::File::C4 {
                 import_stms,
                 grammar_rules,
                 terminal_rules,
+                constraints,
                 ..
-            } => (import_stms, grammar_rules, terminal_rules),
-            ast::File::C5(terminals) => (&no_imports, &no_rules, terminals),
+            } => (import_stms, grammar_rules, terminal_rules, constraints),
+            ast::File::C5 {
+                terminal_rules,
+                constraints,
+                ..
+            } => (&no_imports, &no_rules, terminal_rules, constraints),
         };
         let mut reader = Reader {
             source,
@@ -777,6 +813,7 @@ impl Grammar {
                 productions: Vec::new(),
                 start: None,
                 layout: None,
+                constraints: None,
             },
             names: HashMap::new(),
             literals: HashMap::new(),
@@ -838,7 +875,67 @@ impl Grammar {
             // A grammar of nothing but layout has no start rule.
             grammar.start = None;
         }
+        grammar.constraints = constraints.as_ref().map(|section| {
+            // An empty section is one all the same: at its keyword's end.
+            let span = match section.text {
+                Some(text) => {
+                    let start = text.as_ptr() as usize - source.as_ptr() as usize;
+                    Span {
+                        start: start as u32,
+                        end: (start + text.len()) as u32,
+                    }
+                }
+                None => Span {
+                    start: section.span.end,
+                    end: section.span.end,
+                },
+            };
+            // Byte for byte, so that an offset is the grammar's too.
+            let blank = |byte: u8| if byte == b'\n' { '\n' } else { ' ' };
+            let mut text: String = source[..span.start as usize].bytes().map(blank).collect();
+            text.push_str(&source[span.start as usize..span.end as usize]);
+            Constraints { text, span }
+        });
         Ok(grammar)
+    }
+
+    /// A name for every production, as a `constraints` section calls
+    /// it: its kind (`{Add}`), if no other production states the same
+    /// one; or its rule's name, if it is the rule's only production;
+    /// or else the rule's name and its place in the rule, `Expr#2`. A
+    /// name two productions would have is none's: see
+    /// [`Grammar::ambiguous_production_names`].
+    pub fn production_names(&self) -> Vec<String> {
+        self.production_naming().0
+    }
+
+    /// The names [`Grammar::production_names`] gives no production
+    /// because more than one could claim them.
+    pub fn ambiguous_production_names(&self) -> Vec<String> {
+        self.production_naming().1
+    }
+
+    fn production_naming(&self) -> (Vec<String>, Vec<String>) {
+        let rule = |p: &Production| &self.nonterminals[p.nonterminal];
+        let claim = |p: &Production| match &p.kind {
+            Some(kind) => Some(kind.clone()),
+            None if rule(p).productions.len() == 1 => Some(rule(p).name.clone()),
+            None => None,
+        };
+        let mut claims: BTreeMap<String, usize> = BTreeMap::new();
+        for name in self.productions.iter().filter_map(claim) {
+            *claims.entry(name).or_default() += 1;
+        }
+        let names = self.productions.iter().enumerate().map(|(index, p)| {
+            let place = rule(p).productions.iter().position(|&other| other == index);
+            match claim(p) {
+                Some(name) if claims[&name] == 1 => name,
+                _ => format!("{}#{}", rule(p).name, place.map_or(0, |place| place + 1)),
+            }
+        });
+        let names = names.collect();
+        let ambiguous = claims.into_iter().filter(|&(_, count)| count > 1);
+        (names, ambiguous.map(|(name, _)| name).collect())
     }
 
     pub fn symbol_name(&self, symbol: Symbol) -> &str {
