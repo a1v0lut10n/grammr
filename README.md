@@ -227,6 +227,54 @@ Three things the numbers could not do:
         \+ assoc(P, _)  no-solution
   ```
 
+#### An order that is partial on purpose
+
+In C, `x & mask == 0` compares `mask` with 0 and masks `x` with the
+result: `==` is above `&`, by a table few remember. With numbers
+every two operators are ordered, so a grammar has to pick a reading;
+the only other choice is which mistake to make legal.
+
+With relations there is a third: say that the two do not mix.
+
+```grammr
+Expr: left=Expr '+' right=Expr  {Add}
+    | left=Expr '&' right=Expr  {And}
+    | left=Expr '==' right=Expr {Eq}
+    | '(' inner=Expr ')'        {Paren}
+    | Number;
+
+terminals
+Plus: '+';
+Amp: '&';
+Equals: '==';
+Open: '(';
+Close: ')';
+Number: /\d+/;
+
+constraints
+% Arithmetic binds tighter than a mask and than a comparison.
+{ prio(Add) > prio(And), prio(Add) > prio(Eq) }.
+assoc(Add, left). assoc(And, left). assoc(Eq, none).
+
+% A mask and a comparison do not mix: say which is meant.
+apart(And, Eq).
+```
+
+```text
+1 & 2 == 3       =>   syntax error at `==`
+1 == 2 & 3       =>   syntax error at `&`
+(1 & 2) == 3     =>   ((1 & 2) == 3)
+1 & (2 == 3)     =>   (1 & (2 == 3))
+1 + 2 == 3 + 4   =>   ((1 + 2) == (3 + 4))
+1 + 2 & 3 + 4    =>   ((1 + 2) & (3 + 4))
+1 & 2 & 3        =>   ((1 & 2) & 3)
+```
+
+Without the last line the grammar is refused, since nothing orders
+`And` and `Eq`: leaving a pair out is a question, and `apart` is the
+answer "neither". By a rule it covers families of operators at once:
+`apart(P, Q) :- bitwise(P), comparison(Q).`
+
 #### The section in full
 
 ```grammr
@@ -288,6 +336,11 @@ assoc(P, left) :- production(P, Expr), { P != Neg }.
   above(P, Q) :- production(P, Product), production(Q, Sum).
   level(P, Q) :- production(P, R), production(Q, R).
   ```
+- **Apart**: every solution of `apart(P, Q)` is a pair of
+  productions that is not ordered on purpose. Where the two meet
+  there is no action, so they do not mix without parentheses (see
+  [below](#an-order-that-is-partial-on-purpose)). A pair cannot be
+  apart and ordered.
 - **A query is a check.** `?- \+ rhs(_, <>).` says that no production
   is empty. A check that has no solution refuses the grammar, at the
   check, with claimr's account of what it tried.

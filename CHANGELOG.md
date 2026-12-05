@@ -33,6 +33,12 @@ under `docs/journal/` carries the detail, and the design record under
   solutions of `above(P, Q)` and `level(P, Q)`; a query as a check
   the grammar has to pass; and the facts `rule/1`, `terminal/1` and
   `rhs/2`.
+- **`apart(P, Q)` in the `constraints` section** (GRM-0025;
+  `docs/design/2026-12-05-constraints-apart.md`): two productions
+  that are not ordered on purpose. Where they meet the table has no
+  action, so `a & b == c` is a syntax error and its author writes the
+  parentheses: an order of operators that is partial, which
+  priorities as numbers cannot say.
 - `Grammar::constraints`, `Grammar::production_names`,
   `Production::priority_stated`, `Table::unordered`,
   `TableError::Constraints`, and the module `grammr::constraints`.

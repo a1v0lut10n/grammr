@@ -33,6 +33,10 @@ impl Order {
         Associativity::None
     }
 
+    pub fn apart(&mut self, _: usize, _: usize) -> bool {
+        false
+    }
+
     pub fn terminal_associativity(&mut self, _: usize) -> Associativity {
         Associativity::None
     }

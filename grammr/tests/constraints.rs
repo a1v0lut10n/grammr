@@ -471,3 +471,60 @@ binary(P) :- rhs(P, <Expr, _, Expr>).
     assert!(error.contains("the check does not hold"), "{error}");
     assert!(error.contains("binary('Eq')"), "{error}");
 }
+
+/// A partial order said on purpose: two productions that do not mix.
+#[test]
+fn productions_that_are_apart_do_not_mix() {
+    let text = |section: &str| {
+        format!(
+            "Expr: Expr '+' Expr {{Add}} | Expr '&' Expr {{And}} | Expr '==' Expr {{Eq}}
+    | '(' Expr ')' {{Paren}} | Number;
+terminals
+Plus: '+'; Amp: '&'; Equals: '=='; Open: '('; Close: ')'; Number: /\\d+/;
+constraints
+{{ prio(Add) > prio(And), prio(Add) > prio(Eq) }}.
+assoc(Add, left). assoc(And, left). assoc(Eq, none).
+{section}
+"
+        )
+    };
+    // Not ordered and nothing said: two conflicts, as before.
+    assert_eq!(conflicts(&text("")).len(), 2);
+    // Said to be apart, either way round, and by a rule as well.
+    let apart = [
+        "apart(And, Eq).",
+        "apart(Eq, And).",
+        "apart(P, Eq) :- rhs(P, <_, Amp, _>).",
+    ];
+    let tables: Vec<_> = apart.iter().map(|section| table(&text(section))).collect();
+    for (_, table) in &tables {
+        assert!(table.conflicts().is_empty());
+        assert_eq!(table.states, tables[0].1.states);
+    }
+    let (grammar, table) = &tables[0];
+    let accepts = |names: &str| table.recognize(grammar, &tokens(grammar, names)).is_ok();
+    // Mixed, neither reading is taken; in parentheses, either is said.
+    assert!(!accepts("Number Amp Number Equals Number"));
+    assert!(!accepts("Number Equals Number Amp Number"));
+    assert!(accepts("Open Number Amp Number Close Equals Number"));
+    assert!(accepts("Number Amp Open Number Equals Number Close"));
+    // What is above both still goes under either, and each still
+    // follows itself as it associates.
+    assert!(accepts("Number Plus Number Equals Number Plus Number"));
+    assert!(accepts("Number Plus Number Amp Number Plus Number"));
+    assert!(accepts("Number Amp Number Amp Number"));
+    // It does not reach through what is between them.
+    assert!(!accepts("Number Amp Number Plus Number Equals Number"));
+    // Apart is not ordered, and not of one production.
+    assert_eq!(
+        refused(&text("apart(And, Eq).\n{ prio(And) > prio(Eq) }.")),
+        "in the constraints: `And` and `Eq` are apart, and the constraints order them"
+    );
+    let error = refused(&text("apart(Eq, Eq)."));
+    assert!(
+        error.contains("`Eq` is apart from itself: say `assoc(Eq, none)`"),
+        "{error}"
+    );
+    let error = refused(&text("apart(And, Expr)."));
+    assert!(error.contains("which is no production"), "{error}");
+}
