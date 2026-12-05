@@ -963,7 +963,7 @@ impl Grammar {
     /// repetition whose items are terminals or `C` itself (nested
     /// comments). `C` must then be an item of the layout, not a part
     /// of one, and its other alternatives single terminals. That is
-    /// not regular; the lexer counts (`grammr::lexer::Nested`).
+    /// not regular; the lexer counts (`crate::runtime::lexer::Nested`).
     pub fn layout(&self) -> std::result::Result<Layout, GrammarError> {
         let regular = match self.layout_patterns() {
             Ok(patterns) => {

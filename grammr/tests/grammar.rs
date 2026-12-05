@@ -2,9 +2,11 @@
 
 //! The grammar front end: what a grammar's text is read as.
 
-use grammr::lexer::Lexed;
-use grammr_compiler::grammar::{Associativity, Grammar, Origin, Symbol, Value};
-use grammr_compiler::lexer::{ModeTables, Recognizer};
+#![cfg(feature = "generator")]
+
+use grammr::grammar::{Associativity, Grammar, Origin, Symbol, Value};
+use grammr::lexer::{ModeTables, Recognizer};
+use grammr::runtime::lexer::Lexed;
 
 /// Every production of the grammar, as text, in order.
 fn productions(grammar: &Grammar) -> Vec<String> {

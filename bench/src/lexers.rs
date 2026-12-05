@@ -9,7 +9,7 @@
 //! costs, which bounds what a grammr parser can cost from below.
 
 use crate::ledger::{self, Format};
-use grammr::lexer::{Lexed, Mode};
+use grammr::runtime::lexer::{Lexed, Mode};
 use std::fmt::Write as _;
 use std::hint::black_box;
 use std::time::{Duration, Instant};

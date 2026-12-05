@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["grammr", "grammr-compiler", "bench"]
+members = ["grammr", "bench"]
 # Spikes are throwaway experiments with their own lockfiles; each is run
 # from its own directory and is not built or tested with the workspace.
 exclude = ["spikes"]
@@ -12,6 +12,5 @@ rust-version = "1.85"
 authors = ["Hans Van Wesenbeeck <hvw@aivolution.ch>"]
 repository = "https://github.com/a1v0lut10n/grammr"
 license = "Apache-2.0"
-readme = "README.md"
 keywords = ["parser", "generator", "lr", "glr", "grammar"]
 categories = ["parsing", "parser-implementations"]

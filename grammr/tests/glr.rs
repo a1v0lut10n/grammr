@@ -7,13 +7,15 @@
 //! the input for every production. On grammars that are not ambiguous
 //! the one tree must be the LR driver's.
 
-use grammr::glr::Parsed;
-use grammr::lexer::Token;
-use grammr::parser::{Actions, ParseError, Tree, TreeBuilder};
-use grammr_compiler::generate::Parser;
-use grammr_compiler::grammar::{Grammar, Symbol};
-use grammr_compiler::lexer::Recognizer;
-use grammr_compiler::table::Options;
+#![cfg(feature = "generator")]
+
+use grammr::generate::Parser;
+use grammr::grammar::{Grammar, Symbol};
+use grammr::lexer::Recognizer;
+use grammr::runtime::glr::Parsed;
+use grammr::runtime::lexer::Token;
+use grammr::runtime::parser::{Actions, ParseError, Tree, TreeBuilder};
+use grammr::table::Options;
 use std::collections::{BTreeSet, HashMap};
 
 fn glr(text: &str) -> (Grammar, Parser) {
@@ -26,11 +28,11 @@ fn glr(text: &str) -> (Grammar, Parser) {
 fn trees(grammar: &Grammar, parser: &Parser, input: &str) -> Result<Vec<String>, ParseError> {
     let modes = parser.modes();
     let tables = parser.glr_tables(&modes).expect("a GLR parser");
-    let mut forest = match grammr::glr::parse(&tables, input) {
+    let mut forest = match grammr::runtime::glr::parse(&tables, input) {
         Ok(forest) => forest,
         Err(error) => {
             let mut actions = Shown { grammar, input };
-            let direct = grammr::glr::parse_with(&tables, input, &mut actions);
+            let direct = grammr::runtime::glr::parse_with(&tables, input, &mut actions);
             assert_eq!(direct.err(), Some(error), "`{input}`");
             return Err(error);
         }
@@ -47,7 +49,7 @@ fn trees(grammar: &Grammar, parser: &Parser, input: &str) -> Result<Vec<String>,
     shown.sort();
     // The same trees when actions are called while parsing.
     let mut actions = Shown { grammar, input };
-    let direct = match grammr::glr::parse_with(&tables, input, &mut actions) {
+    let direct = match grammr::runtime::glr::parse_with(&tables, input, &mut actions) {
         Ok(Parsed::One(tree)) => vec![tree],
         Ok(Parsed::Many(mut trees)) => {
             assert_eq!(trees.solutions(), solutions, "`{input}`");
@@ -332,7 +334,7 @@ fn a_cycle_ends() {
     let (_, parser) = glr("S: S | A S | 'x';\nA: EMPTY;\nterminals X: 'x';");
     let modes = parser.modes();
     let tables = parser.glr_tables(&modes).unwrap();
-    let mut forest = grammr::glr::parse(&tables, "x").unwrap();
+    let mut forest = grammr::runtime::glr::parse(&tables, "x").unwrap();
     assert_eq!(forest.solutions(), usize::MAX);
     assert!(forest.ambiguities() > 0);
     // The cycle goes through what one head reduced before there were
@@ -341,7 +343,7 @@ fn a_cycle_ends() {
     let (_, parser) = glr("S: A;\nA: S | 'x';\nterminals X: 'x';");
     let modes = parser.modes();
     let tables = parser.glr_tables(&modes).unwrap();
-    let mut forest = grammr::glr::parse(&tables, "x").unwrap();
+    let mut forest = grammr::runtime::glr::parse(&tables, "x").unwrap();
     assert_eq!(forest.solutions(), usize::MAX);
     assert_eq!(forest.ambiguities(), 1);
 }
@@ -422,12 +424,12 @@ fn on_an_lr_grammar_the_tree_is_the_lr_drivers() {
         let grammar = Grammar::parse(&text).unwrap();
         let lr = Parser::new(&grammar, &Options::default()).unwrap();
         let modes = lr.modes();
-        let expected = grammr::parser::parse_tree(&lr.tables(&modes), &input).unwrap();
+        let expected = grammr::runtime::parser::parse_tree(&lr.tables(&modes), &input).unwrap();
 
         let parser = Parser::glr(&grammar).unwrap();
         let modes = parser.modes();
         let tables = parser.glr_tables(&modes).unwrap();
-        let mut forest = grammr::glr::parse(&tables, &input).unwrap();
+        let mut forest = grammr::runtime::glr::parse(&tables, &input).unwrap();
         assert_eq!(forest.solutions(), 1, "{input}");
         assert_eq!(forest.ambiguities(), 0, "{input}");
         let found = forest.tree(&tables, &input, 0).unwrap();
@@ -438,7 +440,8 @@ fn on_an_lr_grammar_the_tree_is_the_lr_drivers() {
         assert_eq!(found, expected, "{input}");
         // And with the actions called while parsing: spans included.
         let mut builder = TreeBuilder::default();
-        let Ok(Parsed::One(root)) = grammr::glr::parse_with(&tables, &input, &mut builder) else {
+        let Ok(Parsed::One(root)) = grammr::runtime::glr::parse_with(&tables, &input, &mut builder)
+        else {
             panic!("one tree for {input}");
         };
         assert_eq!(builder.finish(root), expected, "{input}");
@@ -486,10 +489,10 @@ fn one_head_in_between_ambiguities() {
     let input = "c;bn+n+n;".repeat(12);
     let modes = parser.modes();
     let tables = parser.glr_tables(&modes).expect("a GLR parser");
-    let mut forest = grammr::glr::parse(&tables, &input).unwrap();
+    let mut forest = grammr::runtime::glr::parse(&tables, &input).unwrap();
     assert_eq!(forest.solutions(), 1 << 12);
     assert_eq!(forest.ambiguities(), 12);
-    let error = grammr::glr::parse(&tables, "c;bn+n+n;c;bn+n+nc;").unwrap_err();
+    let error = grammr::runtime::glr::parse(&tables, "c;bn+n+n;c;bn+n+nc;").unwrap_err();
     assert_eq!(error.at, 17);
 }
 

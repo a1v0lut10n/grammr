@@ -10,8 +10,8 @@
 //! location information on the AST, into `OUT_DIR/loc` and
 //! `OUT_DIR/plain`.
 
-use grammr_compiler::grammar::Grammar;
-use grammr_compiler::lexer::ModeTables;
+use grammr::grammar::Grammar;
+use grammr::lexer::ModeTables;
 use rustemo_compiler::Settings;
 use std::path::{Path, PathBuf};
 
@@ -35,8 +35,8 @@ fn grammr_lexer(grammar: &Path, out: &Path) {
 fn grammr_parser(grammar: &Path, out: &Path, glr: bool) {
     let text = std::fs::read_to_string(grammar).expect("readable grammar");
     let generate = match glr {
-        true => grammr_compiler::generate::generate_glr,
-        false => grammr_compiler::generate::generate,
+        true => grammr::generate::generate_glr,
+        false => grammr::generate::generate,
     };
     let source = generate(&text).unwrap_or_else(|e| panic!("{}: {e}", grammar.display()));
     std::fs::write(out, source).expect("writable OUT_DIR");

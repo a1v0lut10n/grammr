@@ -107,11 +107,11 @@ fn grammr_lexers_find_every_token() {
 /// grammar files. There is no grammr parser yet; this is a recognizer.
 #[test]
 fn grammr_tables_accept_the_ledgers() {
-    use grammr::lexer::{Lexed, Mode};
+    use grammr::grammar::Grammar;
+    use grammr::runtime::lexer::{Lexed, Mode};
+    use grammr::table::{Options, Table};
     use grammr_bench::ledger::{self, Format};
     use grammr_bench::lexers;
-    use grammr_compiler::grammar::Grammar;
-    use grammr_compiler::table::{Options, Table};
 
     let cases: [(Format, &str, &Mode<'static>); 2] = [
         (
@@ -167,11 +167,11 @@ fn grammr_tables_accept_the_ledgers() {
 /// to check that keeping it was right, and counts the tokens.
 #[test]
 fn grammr_modes_and_tables_accept_the_ledgers() {
+    use grammr::grammar::Grammar;
+    use grammr::modes::{Lexer, Recognized};
+    use grammr::table::{Options, Table};
     use grammr_bench::ledger::{self, Format};
     use grammr_bench::lexers::{cola_tokens, json_tokens};
-    use grammr_compiler::grammar::Grammar;
-    use grammr_compiler::modes::{Lexer, Recognized};
-    use grammr_compiler::table::{Options, Table};
 
     /// How many tokens a ledger of a given size holds.
     type Expected = fn(usize) -> usize;

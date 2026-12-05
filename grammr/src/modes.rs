@@ -27,8 +27,8 @@
 
 use crate::grammar::{Grammar, GrammarError, Layout};
 use crate::lexer::{DEAD, LexerError, ModeTables, Recognizer, START, Ties};
+use crate::runtime::lexer::Lexed;
 use crate::table::{Action, Table};
-use grammr::lexer::Lexed;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 

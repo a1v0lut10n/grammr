@@ -2,10 +2,12 @@
 
 //! Lexer modes per parser state, and lexing a token once.
 
-use grammr_compiler::grammar::Grammar;
-use grammr_compiler::lexer::{ModeSpec, ModeTables, Terminal};
-use grammr_compiler::modes::{Lexer, Recognized, Rejected, disagreements};
-use grammr_compiler::table::{Options, Table};
+#![cfg(feature = "generator")]
+
+use grammr::grammar::Grammar;
+use grammr::lexer::{ModeSpec, ModeTables, Terminal};
+use grammr::modes::{Lexer, Recognized, Rejected, disagreements};
+use grammr::table::{Options, Table};
 
 fn build(text: &str) -> (Grammar, Table, Lexer) {
     let grammar = Grammar::parse(text).unwrap_or_else(|e| panic!("{e}"));
@@ -75,7 +77,9 @@ fn a_keyword_is_a_name_where_a_name_is_expected() {
     let single = ModeTables::build(&grammar.lexer_mode().unwrap()).unwrap();
     let kinds = |text: &str| {
         let (mut pos, mut kinds) = (0, Vec::new());
-        while let grammr::lexer::Lexed::Token(token) = single.mode().next(text.as_bytes(), pos) {
+        while let grammr::runtime::lexer::Lexed::Token(token) =
+            single.mode().next(text.as_bytes(), pos)
+        {
             kinds.push(token.kind as usize);
             pos = token.end;
         }

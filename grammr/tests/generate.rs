@@ -3,11 +3,13 @@
 //! Generated parsers: the driver on the generated tables, and the
 //! generated source compiled on its own.
 
-use grammr::parser::{ParseError, Tree, parse, parse_tree};
-use grammr_compiler::generate::{GenerateError, Parser, generate, generate_glr};
-use grammr_compiler::grammar::Grammar;
-use grammr_compiler::modes::Lexer;
-use grammr_compiler::table::{Options, Table};
+#![cfg(feature = "generator")]
+
+use grammr::generate::{GenerateError, Parser, generate, generate_glr};
+use grammr::grammar::Grammar;
+use grammr::modes::Lexer;
+use grammr::runtime::parser::{ParseError, Tree, parse, parse_tree};
+use grammr::table::{Options, Table};
 use std::process::Command;
 
 const CALC: &str = "E: E '+' E {1, left} | E '*' E {2, left} | '(' E ')' | Num | EMPTY {Nothing};\n\
@@ -324,7 +326,7 @@ one
 /// A parser says which grammar it is the parser of.
 #[test]
 fn a_parser_carries_the_fingerprint_of_its_grammar() {
-    use grammr_compiler::generate::{fingerprint, generate_glr};
+    use grammr::generate::{fingerprint, generate_glr};
     let grammar = "S: X;\nterminals X: 'x';";
     // FNV-1a's own test vectors.
     assert_eq!(fingerprint(""), 0xcbf2_9ce4_8422_2325);

@@ -25,7 +25,7 @@
 //! ```
 //!
 //! Nothing here is part of a generated parser: the module is not among
-//! [`crate::SOURCES`].
+//! [`crate::runtime::SOURCES`].
 
 use std::ops::Range;
 

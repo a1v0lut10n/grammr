@@ -4,8 +4,10 @@
 //! them is checked where generated parsers are compiled and run
 //! (`tests/generate.rs`).
 
-use grammr_compiler::ast::{Ast, Kind, Ty};
-use grammr_compiler::grammar::Grammar;
+#![cfg(feature = "generator")]
+
+use grammr::ast::{Ast, Kind, Ty};
+use grammr::grammar::Grammar;
 
 fn infer(text: &str) -> (Grammar, Ast) {
     let grammar = Grammar::parse(text).expect("the grammar reads");
