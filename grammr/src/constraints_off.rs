@@ -33,6 +33,10 @@ impl Order {
         Associativity::None
     }
 
+    pub fn terminal_associativity(&mut self, _: usize) -> Associativity {
+        Associativity::None
+    }
+
     pub fn finish(self) -> Result<(), GrammarError> {
         Ok(())
     }

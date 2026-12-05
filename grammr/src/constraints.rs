@@ -45,11 +45,15 @@
 //!
 //! The section is read together with facts about the grammar:
 //!
+//! - `rule(N)` and `terminal(T)`: its rules and its terminals;
 //! - `production(P, N)`: the production `P` is of the rule `N`;
+//! - `rhs(P, <A, B, C>)`: the symbols of its right-hand side, as the
+//!   grammar has them once its notation is resolved (`Item*` is a
+//!   nonterminal of its own);
 //! - `{ prio(P) = n }` for a production whose braces state a priority,
 //!   on itself or on its rule;
-//! - `assoc(P, left)` or `assoc(P, right)` for one whose braces state
-//!   an associativity.
+//! - `assoc(S, left)` or `assoc(S, right)` for a production or a
+//!   terminal whose braces state an associativity.
 //!
 //! A priority is a number: between two of them `=` and `!=` are
 //! equality of the numbers, as `<` and `>` are their order, where
@@ -59,8 +63,34 @@
 //! that state numbers. A production that states none has no priority
 //! but by the constraints.
 //!
-//! Associativity is asked where two priorities are equal: `assoc(P,
-//! left)` and `assoc(P, right)`, as queries of the clauses.
+//! # Associativity
+//!
+//! Associativity is asked where two priorities are equal: `assoc(S,
+//! left)`, `assoc(S, right)` and `assoc(S, none)`, as queries of the
+//! clauses, of the terminal first and then of the production. `none`
+//! is neither: the table is left with no action there, and
+//! `a < b < c` is a syntax error at the second `<`.
+//!
+//! # Relations by rule
+//!
+//! A constraint outside a rule names its productions one by one. Two
+//! predicates say the same of many: every solution of `above(P, Q)`
+//! is `prio(P) > prio(Q)`, and every one of `level(P, Q)` is
+//! `prio(P) = prio(Q)`.
+//!
+//! ```text
+//! above(P, Q) :- production(P, Product), production(Q, Sum).
+//! level(P, Q) :- production(P, R), production(Q, R).
+//! ```
+//!
+//! # Checks
+//!
+//! A query in the section is a check: it has a solution, or the
+//! grammar is refused, with claimr's account of why it found none.
+//!
+//! ```text
+//! ?- \+ rhs(_, <>).      % no production is empty
+//! ```
 
 use crate::grammar::{Associativity, Grammar, GrammarError, Origin, Span};
 use claimr::{
@@ -73,6 +103,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// grammar's worth of facts, and an end to a recursion that has none.
 const STEP_LIMIT: u64 = 100_000;
 
+/// How much of claimr's account of a check that fails is shown.
+const FAILURE_LINES: usize = 12;
+
 /// The order of a grammar's productions by its `constraints` section.
 pub struct Order {
     /// The section's clauses, the grammar's symbols resolved in them,
@@ -80,13 +113,16 @@ pub struct Order {
     clauses: Vec<(Clause, claimr::Span)>,
     /// [`Grammar::production_names`].
     names: Vec<String>,
+    /// The terminals' names.
+    terminals: Vec<String>,
     /// The productions a constraint names the priority of: any other
     /// is not ordered with anything.
     constrained: BTreeSet<String>,
     /// Whether a clause defines `assoc/2`.
     associates: bool,
     compared: HashMap<(usize, usize), Option<Ordering>>,
-    associativity: HashMap<usize, Associativity>,
+    /// By name: of a production or of a terminal.
+    associativity: HashMap<String, Associativity>,
     /// Of the section's text in the grammar: where an error without a
     /// place of its own is reported.
     section: Span,
@@ -125,11 +161,17 @@ impl Order {
         };
 
         let mut clauses = Vec::with_capacity(parsed.len());
+        // The section's queries: checks, asked once all else is read.
+        let mut checks = Vec::new();
         let mut constrained = BTreeSet::new();
         for (mut clause, span) in parsed {
             resolver
                 .clause(&mut clause)
                 .map_err(|message| at(span, message))?;
+            if matches!(clause, Clause::Query(_)) {
+                checks.push((clause, span));
+                continue;
+            }
             if let Clause::ConstraintFact(constraints) = &clause {
                 for constraint in &constraints.terms {
                     prioritised(&constraint.left, &mut constrained);
@@ -155,11 +197,38 @@ impl Order {
                 args,
             })
         };
+        let side = |associativity: Associativity| match associativity {
+            Associativity::None => None,
+            Associativity::Left => Some("left"),
+            Associativity::Right => Some("right"),
+            Associativity::NonAssociative => Some("none"),
+        };
+        for rule in grammar.nonterminals.iter() {
+            if rule.origin == Origin::Rule {
+                let span = place(rule.span.start);
+                clauses.push((fact("rule", vec![constant(&rule.name)]), span));
+            }
+        }
+        for terminal in &grammar.terminals {
+            let span = place(terminal.span.start);
+            clauses.push((fact("terminal", vec![constant(&terminal.name)]), span));
+            if let Some(side) = side(terminal.associativity) {
+                let associates = vec![constant(&terminal.name), constant(side)];
+                clauses.push((fact("assoc", associates), span));
+            }
+        }
         for (production, name) in grammar.productions.iter().zip(&names) {
             let rule = &grammar.nonterminals[production.nonterminal];
             let span = place(rule.span.start);
             let of = vec![constant(name), constant(&rule.name)];
             clauses.push((fact("production", of), span));
+            let symbols = production.rhs.iter();
+            let symbols = symbols.map(|element| constant(grammar.symbol_name(element.symbol)));
+            let symbols = Expr::List {
+                items: symbols.collect(),
+                tail: None,
+            };
+            clauses.push((fact("rhs", vec![constant(name), symbols]), span));
             if production.priority_stated {
                 let stated = Constraint {
                     left: prio(name),
@@ -172,36 +241,43 @@ impl Order {
                 clauses.push((Clause::ConstraintFact(stated), span));
                 constrained.insert(name.clone());
             }
-            let side = match production.associativity {
-                Associativity::None => continue,
-                Associativity::Left => "left",
-                Associativity::Right => "right",
-            };
-            let associates = vec![constant(name), constant(side)];
-            clauses.push((fact("assoc", associates), span));
+            if let Some(side) = side(production.associativity) {
+                let associates = vec![constant(name), constant(side)];
+                clauses.push((fact("assoc", associates), span));
+            }
         }
-        let associates = clauses.iter().any(|(clause, _)| {
-            let (Clause::Fact(head)
-            | Clause::Rule { head, .. }
-            | Clause::ConstraintRule { head, .. }
-            | Clause::Implication { head, .. }) = clause
-            else {
-                return false;
-            };
-            head.name == "assoc" && head.args.len() == 2
-        });
+        // Where the clauses of a predicate begin, if it has any.
+        let defined = |clauses: &[(Clause, claimr::Span)], name: &str| {
+            clauses.iter().find_map(|(clause, span)| {
+                let (Clause::Fact(head)
+                | Clause::Rule { head, .. }
+                | Clause::ConstraintRule { head, .. }
+                | Clause::Implication { head, .. }) = clause
+                else {
+                    return None;
+                };
+                (head.name == name && head.args.len() == 2).then_some(*span)
+            })
+        };
+        let associates = defined(&clauses, "assoc").is_some();
 
-        // The clauses on their own: do they compile, and is every
-        // predicate they call defined?
         let section = section.span;
-        let program = Program::compile_spanned(&clauses).map_err(|error| match error.span() {
+        let refused = |error: claimr::EvalError| match error.span() {
             Some(span) => at(span, error.to_string()),
             None => GrammarError {
                 message: format!("in the constraints: {error}"),
                 span: Some(section),
                 line_column: None,
             },
-        })?;
+        };
+        let all = |clauses: &[(Clause, claimr::Span)], more: &[(Clause, claimr::Span)]| {
+            let mut all = clauses.to_vec();
+            all.extend_from_slice(more);
+            all
+        };
+        // The clauses and the checks on their own: do they compile,
+        // and is every predicate they call defined?
+        let program = Program::compile_spanned(&all(&clauses, &checks)).map_err(refused)?;
         if let Some(call) = program.undefined().first() {
             let message = format!(
                 "`{}/{}` is called and not defined, in `{}`",
@@ -217,9 +293,87 @@ impl Order {
             });
         }
 
+        // Relations by rule: every solution of `above(P, Q)` says
+        // `prio(P) > prio(Q)`, every one of `level(P, Q)` that the two
+        // are equal.
+        for (relation, op) in [("above", RelOp::Gt), ("level", RelOp::Eq)] {
+            let Some(span) = defined(&clauses, relation) else {
+                continue;
+            };
+            let variable = |name: &str| Expr::Var(name.to_string());
+            let query = Clause::Query(vec![Goal::Atom(Atom {
+                name: relation.to_string(),
+                args: vec![variable("P"), variable("Q")],
+            })]);
+            let program =
+                Program::compile_spanned(&all(&clauses, &[(query, span)])).map_err(refused)?;
+            let query = program.queries().last().expect("the query");
+            let mut solutions = program.solve(query).with_step_limit(STEP_LIMIT);
+            let mut pairs: BTreeSet<(String, String)> = BTreeSet::new();
+            for answer in solutions.by_ref() {
+                let production = |variable: &str| match answer.binding(variable) {
+                    Some(claimr::Term::Atom(name)) if names.contains(name) => Ok(name.clone()),
+                    Some(other) => Err(at(
+                        span,
+                        format!("`{relation}` holds of `{other}`, which is no production"),
+                    )),
+                    None => Err(at(
+                        span,
+                        format!(
+                            "`{relation}` holds of anything: `{variable}` is not bound to a \
+                             production in a solution of `{relation}(P, Q)`"
+                        ),
+                    )),
+                };
+                pairs.insert((production("P")?, production("Q")?));
+            }
+            if let Some(error) = solutions.error() {
+                return Err(at(span, format!("{}: {error}", query.text())));
+            }
+            for (above, below) in pairs {
+                // Equality as arithmetic: see `Resolver::constraints`.
+                let (left, right) = match op {
+                    RelOp::Eq => (
+                        Expr::Binary {
+                            op: ArithOp::Sub,
+                            left: Box::new(prio(&above)),
+                            right: Box::new(prio(&below)),
+                        },
+                        Expr::Number(Number::from(0u32)),
+                    ),
+                    _ => (prio(&above), prio(&below)),
+                };
+                let terms = vec![Constraint { left, op, right }];
+                clauses.push((Clause::ConstraintFact(ConstraintExpr { terms }), span));
+                constrained.extend([above, below]);
+            }
+        }
+
+        // The checks: each has a solution, or the grammar is refused
+        // with why claimr found none.
+        let program = Program::compile_spanned(&all(&clauses, &checks)).map_err(refused)?;
+        for (query, (_, span)) in program.queries().iter().zip(&checks) {
+            let mut solutions = program.solve(query);
+            solutions = solutions.with_step_limit(STEP_LIMIT).with_explanations();
+            if solutions.next().is_some() {
+                continue;
+            }
+            let mut message = match solutions.error() {
+                Some(error) => format!("{}: {error}", query.text()),
+                None => format!("the check does not hold: {}", query.text()),
+            };
+            let why = solutions.failure().map(|failure| failure.lines());
+            for line in why.unwrap_or_default().iter().take(FAILURE_LINES) {
+                message.push_str("\n  ");
+                message.push_str(line);
+            }
+            return Err(at(*span, message));
+        }
+
         Ok(Order {
             clauses,
             names,
+            terminals: grammar.terminals.iter().map(|t| t.name.clone()).collect(),
             constrained,
             associates,
             compared: HashMap::new(),
@@ -268,34 +422,53 @@ impl Order {
         order
     }
 
-    /// How the production associates: whether `assoc(p, left)` or
-    /// `assoc(p, right)` follows from the clauses. Both is an error.
+    /// How the production associates: which of `assoc(p, left)`,
+    /// `assoc(p, right)` and `assoc(p, none)` follows from the clauses.
+    /// More than one is an error.
     pub fn associativity(&mut self, p: usize) -> Associativity {
+        self.associates(self.names[p].clone())
+    }
+
+    /// How the terminal associates, by the same clauses.
+    pub fn terminal_associativity(&mut self, t: usize) -> Associativity {
+        self.associates(self.terminals[t].clone())
+    }
+
+    fn associates(&mut self, name: String) -> Associativity {
         if !self.associates {
             return Associativity::None;
         }
-        if let Some(&known) = self.associativity.get(&p) {
+        if let Some(&known) = self.associativity.get(&name) {
             return known;
         }
-        let name = self.names[p].clone();
         let side = |side: &str| {
             Goal::Atom(Atom {
                 name: "assoc".to_string(),
                 args: vec![Expr::Ident(name.clone()), Expr::Ident(side.to_string())],
             })
         };
-        let associativity = match self.ask(vec![side("left"), side("right")])[..] {
-            [true, true] => {
+        let sides = [
+            ("left", Associativity::Left),
+            ("right", Associativity::Right),
+            ("none", Associativity::NonAssociative),
+        ];
+        let answers = self.ask(sides.iter().map(|(word, _)| side(word)).collect());
+        let held: Vec<_> = sides
+            .iter()
+            .zip(answers)
+            .filter(|(_, held)| *held)
+            .collect();
+        let associativity = match held[..] {
+            [] => Associativity::None,
+            [((_, associativity), _)] => *associativity,
+            [((first, _), _), ((second, _), _), ..] => {
                 self.fail(format!(
-                    "in the constraints: `{name}` associates both left and right"
+                    "in the constraints: `{name}` associates both {first} and {second}"
                 ));
                 Associativity::None
             }
-            [true, _] => Associativity::Left,
-            [_, true] => Associativity::Right,
-            _ => Associativity::None,
         };
-        self.associativity.insert(p, associativity);
+        self.associativity.insert(name, associativity);
         associativity
     }
 
@@ -422,9 +595,7 @@ impl Resolver<'_> {
                 self.constraints(constraint, seen)?;
                 self.atom(head, seen)?;
             }
-            Clause::Query(_) => {
-                return Err("a query has no meaning in a grammar's constraints".to_string());
-            }
+            Clause::Query(goals) => self.goals(goals, seen)?,
             Clause::Directive { .. } => {}
         }
         let fact = matches!(clause, Clause::ConstraintFact(_));

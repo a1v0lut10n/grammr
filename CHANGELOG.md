@@ -25,6 +25,14 @@ under `docs/journal/` carries the detail, and the design record under
   capitalised name that is a symbol of the grammar is that symbol.
   Priorities and associativity in braces are read as constraints and
   facts, so they mean what they meant.
+- **More in the `constraints` section** (GRM-0024;
+  `docs/design/2026-12-05-constraints-associativity-relations-checks.md`):
+  `assoc(P, none)`, by which a production associates neither way and
+  `a < b < c` is a syntax error (`Associativity::NonAssociative`);
+  associativity of a terminal by the clauses; relations by rule, the
+  solutions of `above(P, Q)` and `level(P, Q)`; a query as a check
+  the grammar has to pass; and the facts `rule/1`, `terminal/1` and
+  `rhs/2`.
 - `Grammar::constraints`, `Grammar::production_names`,
   `Production::priority_stated`, `Table::unordered`,
   `TableError::Constraints`, and the module `grammr::constraints`.

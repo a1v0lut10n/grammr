@@ -128,6 +128,107 @@ constraints about the grammar, in
 of the file. It needs grammr built with the feature `constraints`
 (see [Installing](#installing)).
 
+#### What they are for: the operator nobody ordered
+
+A calculator, with priorities as numbers. Comparison is added later,
+and its author remembers to say how it associates:
+
+```grammr
+Expr: left=Expr '+' right=Expr {Add, 1, left}
+    | left=Expr '-' right=Expr {Sub, 1, left}
+    | left=Expr '*' right=Expr {Mul, 2, left}
+    | left=Expr '<' right=Expr {Lt, left}
+    | Number;
+```
+
+The grammar has no conflicts and a parser is generated. This is what
+it reads:
+
+```text
+1 < 2 + 3   =>   ((1 < 2) + 3)
+1 + 2 < 3   =>   (1 + (2 < 3))
+```
+
+`Lt` states no priority, so it has the default, 10, and binds tighter
+than multiplication. Nobody decided that, and nothing said so: a
+number every production has orders every pair of them, the pairs the
+author never thought of included.
+
+Add the word `constraints` at the end of that grammar, with nothing
+after it, and a priority that is not stated is no priority. The same
+grammar is now refused, with the question that was never answered:
+
+```text
+state 7 on Less: shift to 6; reduce `Expr: Expr Plus Expr`; in ...;
+  the constraints do not order `prio(Add)` and `prio(Lt)`
+state 9 on Less: shift to 6; reduce `Expr: Expr Star Expr`; in ...;
+  the constraints do not order `prio(Mul)` and `prio(Lt)`
+...
+```
+
+Answered, and with the numbers written as what they meant, relations:
+
+```grammr
+Expr: left=Expr '+' right=Expr {Add}
+    | left=Expr '-' right=Expr {Sub}
+    | left=Expr '*' right=Expr {Mul}
+    | left=Expr '<' right=Expr {Lt}
+    | Number;
+
+terminals
+Plus: '+';
+Minus: '-';
+Star: '*';
+Less: '<';
+Number: /\d+/;
+
+constraints
+% Three levels, loosest first.
+{ prio(Lt) < prio(Add), prio(Add) = prio(Sub), prio(Sub) < prio(Mul) }.
+
+% Arithmetic groups to the left; a comparison of a comparison is an error.
+assoc(Add, left). assoc(Sub, left). assoc(Mul, left).
+assoc(Lt, none).
+
+% Kept true as the grammar grows: every operator says how it associates.
+binary(P) :- rhs(P, <Expr, _, Expr>).
+?- \+ (binary(P), \+ assoc(P, _)).
+```
+
+```text
+1 < 2 + 3       =>   (1 < (2 + 3))
+1 + 2 < 3       =>   ((1 + 2) < 3)
+1 + 2 * 3 - 4   =>   ((1 + (2 * 3)) - 4)
+1 < 2 < 3       =>   syntax error at the second `<`
+```
+
+Three things the numbers could not do:
+
+- **Say nothing, and be told.** A pair of productions the constraints
+  do not order is a conflict with their names on it, not a decision.
+  The relations are a partial order, and only what follows from them
+  is used: `Mul` is above `Lt` because it is above `Sub`, which
+  equals `Add`, which is above `Lt`.
+- **Associate neither way.** `assoc(Lt, none)` makes `1 < 2 < 3` no
+  sentence of the language. The braces have `left` and `right` only,
+  and either of them reads it as something.
+- **Hold the grammar to its own rules.** The last two lines are a
+  rule about this grammar and a check of it, in three lines of
+  claimr where a generator would need a feature. When `==` is added
+  later and its associativity forgotten, the grammar is refused at
+  the check, and claimr's account of the failure names the
+  production:
+
+  ```text
+  calc.grammr:26:1: error: in the constraints: the check does not hold: ?- \+ (binary(P), \+ assoc(P, _)).
+      \+ (binary(P), \+ assoc(P, _))  failed: has a solution
+        binary('Eq')  rule 25:1  binary(P) :- rhs(P, <'Expr', _, 'Expr'>).
+          rhs('Eq', <'Expr', 'Equals', 'Expr'>)  fact 1:1
+        \+ assoc(P, _)  no-solution
+  ```
+
+#### The section in full
+
 ```grammr
 Expr: Expr '+' Expr {Add}
     | Expr '-' Expr {Sub}
@@ -168,10 +269,28 @@ assoc(P, left) :- production(P, Expr), { P != Neg }.
   otherwise, and a conflict the author never thought about is decided
   by that number.
 - **Associativity** is asked where two priorities are equal, a
-  production against itself included: does `assoc(P, left)` or
-  `assoc(P, right)` follow from the clauses? Facts will do
-  (`assoc(Add, left).`), and so will a rule over the grammar's own
-  facts, `production(P, N)`: the production `P` is of the rule `N`.
+  production against itself included: does `assoc(P, left)`,
+  `assoc(P, right)` or `assoc(P, none)` follow from the clauses?
+  Facts will do (`assoc(Add, left).`), and so will a rule over the
+  grammar's own facts. `none` is neither: with `assoc(Lt, none).`,
+  `1 < 2 < 3` is a syntax error at the second `<`. A terminal
+  associates by the same clauses (`assoc(Plus, left)`), and is asked
+  before the production.
+- **The grammar's own facts** are there for the clauses to use:
+  `rule(N)`, `terminal(T)`, `production(P, N)` (the production `P`
+  is of the rule `N`) and `rhs(P, <A, B, C>)`, the symbols of its
+  right-hand side.
+- **Relations by rule**: every solution of `above(P, Q)` says
+  `prio(P) > prio(Q)`, and every one of `level(P, Q)` that the two
+  are equal. One clause then orders two rules:
+
+  ```text
+  above(P, Q) :- production(P, Product), production(Q, Sum).
+  level(P, Q) :- production(P, R), production(Q, R).
+  ```
+- **A query is a check.** `?- \+ rhs(_, <>).` says that no production
+  is empty. A check that has no solution refuses the grammar, at the
+  check, with claimr's account of what it tried.
 - **A production is called** by its kind (`Add`); by its rule's name,
   if it is the rule's only production; or else by its rule and place,
   quoted: `'Expr#6'`. A kind that two productions have names neither.
